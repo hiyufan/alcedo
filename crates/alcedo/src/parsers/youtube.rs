@@ -315,6 +315,8 @@ fn collect_formats(streaming: &Value, progressive: &[&Value]) -> Vec<Format> {
             url: util::str_at(f, &["url"]),
             ext: ext_of(f),
             height: h,
+            fps: util::frame_rate(f, "fps"),
+            bitrate: util::u64_at(f, &["bitrate"]),
             filesize: util::u64_at(f, &["contentLength"]),
             ..Default::default()
         });
@@ -334,6 +336,8 @@ fn collect_formats(streaming: &Value, progressive: &[&Value]) -> Vec<Format> {
                 url: String::new(),
                 ext: "mp4".into(),
                 height: h,
+                fps: util::frame_rate(f, "fps"),
+                bitrate: util::u64_at(f, &["bitrate"]),
                 filesize: util::u64_at(f, &["contentLength"])
                     + util::u64_at(audio, &["contentLength"]),
                 codec: codec.to_owned(),

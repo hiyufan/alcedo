@@ -65,7 +65,7 @@ pub fn result_cache() -> &'static cache::Cache {
 /// 同 key 去重表。和缓存一样进程内共享：分散到每个 [`Client`] 就去不了重。
 static FLIGHT: std::sync::LazyLock<inflight::Flight<Result<VideoInfo>>> =
     std::sync::LazyLock::new(inflight::Flight::new);
-pub use model::{Author, Format, Image, Source, VideoInfo};
+pub use model::{AssetKind, Author, Format, Image, MediaAsset, Source, VideoInfo};
 
 /// 解析入口。构造一次，全程复用——它持有连接池。
 #[derive(Debug, Clone)]
@@ -164,7 +164,7 @@ impl Client {
     ///
     /// `input` 可以是整段分享文案，会自动把里面的链接抠出来。
     pub async fn parse(&self, input: &str) -> Result<VideoInfo> {
-        let url = util::extract_url(input)
+        let mut url = util::extract_url(input)
             .map(str::to_owned)
             .or_else(|| {
                 let t = input.trim();
@@ -172,6 +172,20 @@ impl Client {
             })
             .ok_or_else(|| Error::unsupported("没有在输入里找到链接"))?;
 
+        if registry::generic_shortlink(&url) {
+            let http = http::Http::new(Arc::clone(&self.cfg), None)?;
+            url = tokio::time::timeout(self.cfg.total_timeout, async {
+                for _ in 0..self.cfg.max_redirects {
+                    url = http.resolve_redirect(&url).await?;
+                    if !registry::generic_shortlink(&url) {
+                        return Ok(url);
+                    }
+                }
+                Err(Error::unsupported("短链重定向过多"))
+            })
+            .await
+            .map_err(|_| Error::new(Reason::Timeout, "展开短链超时"))??;
+        }
         let Some(source) = registry::detect(&url) else {
             // 平台 CDN 上的图片 / 视频文件地址：不用解析，原样给出去
             if let Some((source, mut info)) = parsers::direct::media(&url) {
@@ -187,6 +201,12 @@ impl Client {
         // 缓存键用规范化后的地址：同一条内容的不同写法应当命中同一条
         let key = cache_key(source, &url);
         self.execute(source, key, Target::Url(&url)).await
+    }
+
+    /// 读取同进程解析签发的 Signal 贴纸引用，返回已验证的文件及 MIME。
+    pub async fn read_signal_sticker(&self, reference: &str) -> Result<(Vec<u8>, &'static str)> {
+        let http = http::Http::new(Arc::clone(&self.cfg), Some(Source::Signal))?;
+        parsers::signal::read(&http, reference).await
     }
 
     /// 已经知道平台和作品 ID 时直接解析。
@@ -333,31 +353,14 @@ impl<'a> Target<'a> {
     }
 }
 
-/// 各平台装着作品 ID 的 query 参数。剥跟踪参数时它们**不能**剥：
-/// 剥了的话 `watch?v=A` 和 `watch?v=B` 折叠成同一个键，缓存会把 A 的结果
-/// 错发给 B。不在表里的参数一律当跟踪参数剥掉。
-static ID_QUERY_PARAMS: &[(Source, &str)] = &[
-    (Source::YouTube, "v"),
-    (Source::LvZhou, "sid"),
-    (Source::WeiBo, "fid"),
-    (Source::QQVideo, "vid"),
-    (Source::QuanMin, "vid"),
-    (Source::HaoKan, "vid"),
-    (Source::SixRoom, "vid"),
-    (Source::WeiShi, "id"),
-    (Source::DouPai, "id"),
-    (Source::ZuiYou, "pid"),
-    (Source::QuanMinKGe, "s"),
-    // 多 P 视频的分 P 序号：剥掉它第 13 P 就会命中第一 P 的缓存
-    (Source::BiliBili, "p"),
-    (Source::LiShiPin, "contId"),
-];
-
-/// 这个平台的 query 里有没有装作品 ID 的这个参数。
-fn is_id_param(source: Source, key: &str) -> bool {
-    ID_QUERY_PARAMS
-        .iter()
-        .any(|(s, k)| *s == source && *k == key)
+/// 只移除已知的跟踪参数；页码、作品 ID 和 hash 路由参与缓存键。
+fn keep_param(source: Source, key: &str) -> bool {
+    !(key.starts_with("utm_")
+        || matches!(
+            key,
+            "feature" | "share" | "previous_page" | "spm" | "spm_id_from"
+        )
+        || (source == Source::YouTube && key == "t"))
 }
 
 /// `https://www.bilibili.com/video/x` → `https://www.bilibili.com/`。
@@ -372,17 +375,21 @@ fn page_origin(page_url: &str) -> Option<String> {
 /// 缓存键。带上平台是因为不同平台的 ID 命名空间是独立的。
 fn cache_key(source: Source, target: &str) -> String {
     // 去掉 query 里的跟踪参数，让同一条内容的不同分享写法命中同一条缓存；
-    // 装 ID 的参数要保留（见 ID_QUERY_PARAMS）
+    // 装 ID 的参数要保留
+    if source == Source::Signal {
+        use sha2::Digest;
+        return format!("signal|{:x}", sha2::Sha256::digest(target.as_bytes()));
+    }
     let cleaned = url::Url::parse(target).map_or_else(
         |_| target.to_owned(),
         |mut u| {
             let kept: Vec<(String, String)> = u
                 .query_pairs()
-                .filter(|(k, _)| is_id_param(source, k.as_ref()))
+                .filter(|(k, _)| keep_param(source, k.as_ref()))
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect();
             u.set_query(None);
-            u.set_fragment(None);
+
             for (k, v) in kept {
                 u.query_pairs_mut().append_pair(&k, &v);
             }

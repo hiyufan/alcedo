@@ -66,15 +66,78 @@ fn more_useful(api: Option<Error>, og: Error) -> Error {
 
 /// 解析一条 Threads 帖子链接（和 Instagram 同一套后端）。
 pub async fn parse_threads(http: &Http, url: &str) -> Result<VideoInfo> {
-    // Threads 和 Instagram 同一套后端，post code 也是同一种编码
-    if let Some(code) = shortcode_from_url(url) {
-        if let Some(id) = media_id_from_shortcode(&code) {
-            if let Ok(info) = api_info(http, &id).await {
-                return Ok(info);
+    let parsed = url::Url::parse(url)?;
+    let target = if parsed.path().starts_with("/share/") {
+        http.send(Req::get(url).header("User-Agent", ua::IOS[0]).no_follow())
+            .await?
+            .location()
+            .ok_or_else(|| Error::unsupported("Threads 分享链接没有跳到帖子"))?
+    } else {
+        url.to_owned()
+    };
+    if !matches!(
+        util::host_of(&target).as_deref(),
+        Some("threads.com" | "www.threads.com" | "threads.net" | "www.threads.net")
+    ) {
+        return Err(Error::unsupported("无效的 Threads 帖子地址"));
+    }
+    let code = shortcode_from_url(&target)
+        .filter(|c| super::stickers::identifier(c, 32))
+        .ok_or_else(|| Error::unsupported("请提供 Threads 单条帖子链接"))?;
+    let page = http
+        .send(
+            Req::get(format!("https://www.threads.com/t/{code}"))
+                .header("User-Agent", ua::IOS[0])
+                .header("Accept", "text/html")
+                .header("Accept-Language", "en-US,en;q=0.9"),
+        )
+        .await?;
+    page.error_for_status()?;
+    for raw in json_scripts(&page.text()).filter(|s| s.contains(&code)) {
+        if let Ok(value) = serde_json::from_str::<Value>(raw) {
+            if let Some(post) = thread_post(&value, &code) {
+                return thread_media(post);
             }
         }
     }
-    og_fallback(http, url, "Threads").await
+    if let Some(id) = media_id_from_shortcode(&code) {
+        if let Ok(info) = api_info(http, &id).await {
+            return Ok(info);
+        }
+    }
+    og_fallback(http, &target, "Threads").await
+}
+
+fn thread_post<'a>(v: &'a Value, code: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(m) if v["code"] == code && m.contains_key("media_type") => Some(v),
+        Value::Object(m) => m.values().find_map(|v| thread_post(v, code)),
+        Value::Array(a) => a.iter().find_map(|v| thread_post(v, code)),
+        _ => None,
+    }
+}
+fn thread_media(mut post: &Value) -> Result<VideoInfo> {
+    for depth in 0..=3 {
+        let mut info = build(post);
+        if !info.is_empty() {
+            if depth > 0 {
+                info.notice = "媒体来自引用的原帖".into();
+            }
+            return Ok(info);
+        }
+        let share = &post["text_post_app_info"]["share_info"];
+        if share["quoted_attachment_post_unavailable"] == true {
+            return Err(Error::restricted("引用的帖子无法公开读取"));
+        }
+        let Some(next) = share
+            .get("quoted_attachment_post")
+            .filter(|p| p.is_object())
+        else {
+            break;
+        };
+        post = next;
+    }
+    Err(Error::empty())
 }
 
 /// 未登录访问帖子页时用的头。照浏览器发，缺了 Sec-Fetch-Mode 拿到的是精简页。
@@ -177,6 +240,7 @@ async fn api_info(http: &Http, media_id: &str) -> Result<VideoInfo> {
 }
 
 fn build(item: &Value) -> VideoInfo {
+    let mut assets = Vec::new();
     let mut images = Vec::new();
     let mut video_url = String::new();
     let mut width = 0;
@@ -190,9 +254,14 @@ fn build(item: &Value) -> VideoInfo {
             if v.is_empty() {
                 let img = best_image(child);
                 if !img.is_empty() {
+                    assets.push(crate::MediaAsset::new(crate::AssetKind::Image, &img));
                     images.push(Image::new(img));
                 }
-            } else if video_url.is_empty() {
+            } else {
+                assets.push(crate::MediaAsset::new(crate::AssetKind::Video, &v));
+                if !video_url.is_empty() {
+                    continue;
+                }
                 // 轮播里混着视频时，第一条视频当主视频
                 video_url = v;
                 width = util::u32_at(child, &["original_width"]);
@@ -218,6 +287,7 @@ fn build(item: &Value) -> VideoInfo {
     let user = util::get_or_null(item, &["user"]);
     VideoInfo {
         video_url,
+        assets,
         cover_url: best_image(item),
         title: util::str_at(item, &["caption", "text"]),
         images,
@@ -292,7 +362,7 @@ fn shortcode_from_url(url: &str) -> Option<String> {
     let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
     let i = segs
         .iter()
-        .position(|s| matches!(*s, "p" | "reel" | "reels" | "tv" | "post"))?;
+        .position(|s| matches!(*s, "p" | "reel" | "reels" | "tv" | "post" | "t"))?;
     let code = segs.get(i + 1)?;
     (!code.is_empty()).then(|| (*code).to_owned())
 }

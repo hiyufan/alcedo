@@ -229,6 +229,7 @@ fn unix_now() -> Option<u64> {
 /// `expires_at` 字段就是这个值。
 pub fn earliest_expiry(info: &VideoInfo) -> Option<u64> {
     std::iter::once(info.video_url.as_str())
+        .chain(info.assets.iter().map(|a| a.url.as_str()))
         .chain(
             info.formats
                 .iter()

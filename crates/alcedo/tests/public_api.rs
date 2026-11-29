@@ -8,6 +8,13 @@ use alcedo::{Client, Config, Reason, Source};
 fn every_source_is_reachable_from_some_domain() {
     // 注册表里漏登记域名的平台等于永远不会被调用到
     for s in alcedo::registry::supported() {
+        if s == Source::Animation {
+            assert_eq!(
+                alcedo::registry::detect("https://example.org/a.spine.zip"),
+                Some(s)
+            );
+            continue;
+        }
         assert!(
             !alcedo::registry::domains_of(s).is_empty(),
             "{s} 没有登记任何域名，永远不会被识别出来"

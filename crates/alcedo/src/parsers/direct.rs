@@ -21,6 +21,8 @@ const CDN_SOURCES: &[(&str, Source)] = &[
     ("yximgs.com", Source::KuaiShou),
     ("kwimgs.com", Source::KuaiShou),
     ("kwaicdn.com", Source::KuaiShou),
+    ("steamstatic.com", Source::Steam),
+    ("steamusercontent.com", Source::Steam),
 ];
 
 /// 这些域名上的是视频；其余 CDN 上没有扩展名的地址（小红书、抖音图片常这样）当图片。
@@ -44,6 +46,9 @@ pub fn media(url: &str) -> Option<(Source, VideoInfo)> {
         .map(|(_, s)| *s)?;
 
     let path = parsed.path().to_ascii_lowercase();
+    if [".m3u8", ".mpd"].iter().any(|ext| path.ends_with(ext)) {
+        return None;
+    }
     let is_video = VIDEO_EXTS.iter().any(|e| path.ends_with(e))
         || VIDEO_HOSTS.iter().any(|d| host_is(&host, d));
     let kind = if is_video { "视频" } else { "图片" };

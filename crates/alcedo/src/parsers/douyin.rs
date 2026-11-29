@@ -17,18 +17,9 @@ use crate::util;
 /// 解析一条抖音分享链接。
 pub async fn parse(http: &Http, url: &str) -> Result<VideoInfo> {
     let host = util::host_of(url).unwrap_or_default();
-    // 同属 douyin.com、但不是作品的子域名：直播间路径里的数字是房间号，不能当作品 ID 去查。
-    // 直接说清楚，免得用户以为作品被删了
-    match host.as_str() {
-        "live.douyin.com" => {
-            return Err(Error::unsupported(
-                "这是直播间链接，直播还不能解析；打开作品后再复制分享链接",
-            ))
-        }
-        "qishui.douyin.com" => return Err(Error::unsupported("汽水音乐的链接还不支持")),
-        _ => {}
+    if host == "qishui.douyin.com" {
+        return Err(Error::unsupported("汽水音乐的链接还不支持"));
     }
-
     let target = if host == "v.douyin.com" {
         // 短链跳转和领游客身份互不依赖，一起发。身份缓存命中时第二个立即返回；
         // 冷启动或身份过期时省掉一个串行往返（实测 ~150ms）。
@@ -44,6 +35,13 @@ pub async fn parse(http: &Http, url: &str) -> Result<VideoInfo> {
         url.to_owned()
     };
 
+    let parsed = url::Url::parse(&target)?;
+    if let Some((field, id)) = super::douyin_live::reference(&parsed) {
+        return super::douyin_live::parse(http, field, id).await;
+    }
+    if parsed.host_str() == Some("live.douyin.com") {
+        return Err(Error::unsupported("请提供单个直播间的链接"));
+    }
     let video_id = video_id_from_url(&target).ok_or_else(|| {
         if host == "v.douyin.com" {
             // 短链跳到了主页 / 活动页：多半是链接失效了
@@ -336,6 +334,7 @@ fn build(data: &Value) -> Result<VideoInfo> {
             avatar,
         ),
         duration,
+        video_fps: util::frame_rate(video, "fps"),
         width,
         height,
         formats,
@@ -373,7 +372,7 @@ fn collect_formats(video: &Value, primary: &Value) -> Vec<Format> {
         util::u32_at(primary, &["height"]),
     );
 
-    let mut best: Vec<(u32, String, Format)> = Vec::new();
+    let mut best: Vec<Format> = Vec::new();
 
     for br in util::arr_at(video, &["bit_rate"]) {
         let pa = util::get_or_null(br, &["play_addr"]);
@@ -402,26 +401,33 @@ fn collect_formats(video: &Value, primary: &Value) -> Vec<Format> {
         };
         let size = util::u64_at(pa, &["data_size"]);
 
-        if let Some(slot) = best.iter_mut().find(|(s, c, _)| *s == short && c == codec) {
-            if slot.2.filesize >= size {
-                continue;
+        let fps = util::frame_rate(br, "FPS").max(util::frame_rate(br, "fps"));
+        let bitrate = util::u64_at(br, &["bit_rate"]);
+        if short < primary_short
+            || (short == primary_short
+                && codec.is_empty()
+                && fps <= util::frame_rate(video, "fps")
+                && bitrate == 0)
+        {
+            continue;
+        }
+        let mut variant = make_format(short, codec, url, size);
+        variant.fps = fps;
+        variant.bitrate = bitrate;
+        if let Some(slot) = best.iter_mut().find(|f| {
+            f.height == short
+                && f.codec == codec
+                && f.fps.to_bits() == fps.to_bits()
+                && f.bitrate == bitrate
+        }) {
+            if variant.filesize > slot.filesize {
+                *slot = variant;
             }
-            slot.2 = make_format(short, codec, url, size);
         } else {
-            best.push((
-                short,
-                codec.to_owned(),
-                make_format(short, codec, url, size),
-            ));
+            best.push(variant);
         }
     }
-
-    best.into_iter()
-        .filter(|(short, codec, _)| {
-            *short > primary_short || (!codec.is_empty() && *short == primary_short)
-        })
-        .map(|(_, _, f)| f)
-        .collect()
+    best
 }
 
 fn make_format(short: u32, codec: &str, url: &str, size: u64) -> Format {
@@ -522,7 +528,7 @@ mod tests {
         )
         .unwrap();
         for (url, hint) in [
-            ("https://live.douyin.com/123456789", "直播间"),
+            ("https://live.douyin.com/category/123", "直播间"),
             ("https://qishui.douyin.com/s/abc/", "汽水音乐"),
         ] {
             let err = parse(&http, url).await.unwrap_err();

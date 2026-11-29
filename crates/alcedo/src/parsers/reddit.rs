@@ -79,6 +79,7 @@ fn build(post: &Value) -> VideoInfo {
                 codec: String::new(),
                 video_url: video_url.clone(),
                 audio_url,
+                ..Default::default()
             });
         }
     }

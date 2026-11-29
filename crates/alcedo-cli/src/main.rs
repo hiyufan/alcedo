@@ -187,6 +187,27 @@ fn print_human(info: &VideoInfo) {
     if !info.music_url.is_empty() {
         println!("音频  : {}", info.music_url);
     }
+    for stream in &info.streams {
+        println!("{}  {}  {}", stream.label, stream.flv_url, stream.hls_url);
+    }
+    for entry in &info.entries {
+        println!("{}  {}", entry.title, entry.url);
+    }
+    if !info.next_page_url.is_empty() {
+        println!("下一页: {}", info.next_page_url);
+    }
+    for doc in &info.documents {
+        println!("文稿: {}", doc.title);
+    }
+    for (index, asset) in info.assets.iter().enumerate() {
+        println!(
+            "素材 {}: {:?} {} {}",
+            index + 1,
+            asset.kind,
+            asset.label,
+            asset.url
+        );
+    }
     if !info.images.is_empty() {
         println!("图集  : {} 张", info.images.len());
         for (i, img) in info.images.iter().enumerate() {
@@ -229,7 +250,11 @@ fn print_supported() {
             "  {:<14} {:<12} {}",
             s.as_str(),
             s.display_name(),
-            alcedo::registry::domains_of(s).join(", ")
+            if s == Source::Animation {
+                ".svga, .pag, .vap, .spine.zip".into()
+            } else {
+                alcedo::registry::domains_of(s).join(", ")
+            }
         );
     }
 }
@@ -280,7 +305,7 @@ fn print_download_help() {
 
 选项:
   --dir 目录     保存目录 (默认当前目录; 图集会在里面建同名子目录)
-  --format 档位  下载指定清晰度, 档位名用 --list 看
+  --format 档位  用 --list 中的名称或编号选档, 例如 --format '#2'
   --best         下载最高清晰度 (音视频分离的档位需要 PATH 里有 ffmpeg)
   --music        只下载背景音乐
   --list         只列出档位, 不下载

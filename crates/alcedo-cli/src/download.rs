@@ -75,14 +75,46 @@ pub(crate) async fn run(opts: Options) -> Result<(), String> {
     };
     println!("{src} · {title}");
 
+    if !info.streams.is_empty() {
+        return Err("这是直播间；请用解析命令查看播放器地址".into());
+    }
+    if info.is_directory || !info.entries.is_empty() {
+        for entry in &info.entries {
+            println!("{}  {}", entry.title, entry.url);
+        }
+        if !info.next_page_url.is_empty() {
+            println!("下一页: {}", info.next_page_url);
+        }
+        if info.documents.is_empty() && info.assets.is_empty() {
+            return Ok(());
+        }
+    }
     if opts.list {
         print_formats(&info);
         return Ok(());
     }
     std::fs::create_dir_all(&opts.dir).map_err(|e| format!("建目录 {} 失败: {e}", opts.dir))?;
 
+    if !info.documents.is_empty() {
+        for document in &info.documents {
+            let path = unique_path(
+                Path::new(&opts.dir),
+                &media::safe_filename(&document.title, "document"),
+                "txt",
+            );
+            std::fs::write(&path, document.text.as_bytes())
+                .map_err(|e| format!("写入 {}: {e}", path.display()))?;
+            println!("{}", path.display());
+        }
+        if info.assets.is_empty() {
+            return Ok(());
+        }
+    }
     if opts.music {
         return download_music(&info, &opts.dir).await;
+    }
+    if !info.assets.is_empty() && opts.format.is_none() && (!opts.best || info.formats.is_empty()) {
+        return download_assets(&client, &info, &opts.dir).await;
     }
     if info.is_gallery() {
         return download_gallery(&info, &opts.dir).await;
@@ -91,6 +123,9 @@ pub(crate) async fn run(opts: Options) -> Result<(), String> {
 }
 
 fn print_formats(info: &VideoInfo) {
+    for (i, asset) in info.assets.iter().enumerate() {
+        println!("素材 {}: {:?} {}", i + 1, asset.kind, asset.url);
+    }
     if hls::looks_like_hls(&info.video_url) {
         println!(
             "默认档: HLS，下载时拼接分片（{}p 以内，不带 --format / --best 时就下它）",
@@ -104,7 +139,7 @@ fn print_formats(info: &VideoInfo) {
         return;
     }
     println!("清晰度档位:");
-    for f in &info.formats {
+    for (index, f) in info.formats.iter().enumerate() {
         // 只是显示成 MB，精度损失无所谓
         #[allow(clippy::cast_precision_loss)]
         let size = if f.filesize > 0 {
@@ -117,7 +152,17 @@ fn print_formats(info: &VideoInfo) {
         } else {
             ""
         };
-        println!("  - {}{size}{merge}", f.label);
+        let rate = if f.fps > 0.0 {
+            format!("  {:.2} fps", f.fps)
+        } else {
+            String::new()
+        };
+        let bitrate = if f.bitrate > 0 {
+            format!("  {} bps", f.bitrate)
+        } else {
+            String::new()
+        };
+        println!("  #{}  {}{rate}{bitrate}{size}{merge}", index + 1, f.label);
     }
 }
 
@@ -157,6 +202,14 @@ fn pick(info: &VideoInfo, opts: &Options) -> Result<Pick, String> {
             .formats
             .iter()
             .find(|f| &f.label == label)
+            .or_else(|| {
+                label
+                    .strip_prefix('#')?
+                    .parse::<usize>()
+                    .ok()?
+                    .checked_sub(1)
+                    .and_then(|i| info.formats.get(i))
+            })
             .ok_or_else(|| {
                 let labels: Vec<&str> = info.formats.iter().map(|f| f.label.as_str()).collect();
                 if labels.is_empty() {
@@ -167,8 +220,10 @@ fn pick(info: &VideoInfo, opts: &Options) -> Result<Pick, String> {
             })?;
         return Ok(to_pick(f));
     }
-    if opts.best && !info.formats.is_empty() {
-        return Ok(to_pick(&info.formats[0]));
+    if opts.best {
+        if let Some(format) = info.best_video_format() {
+            return Ok(to_pick(&format));
+        }
     }
     if !info.video_url.is_empty() {
         return Ok(Pick::Direct {
@@ -258,6 +313,64 @@ async fn download_music(info: &VideoInfo, dir: &str) -> Result<(), String> {
     )
     .await
     .map(|_| ())
+}
+
+async fn download_assets(
+    client: &alcedo::Client,
+    info: &VideoInfo,
+    dir: &str,
+) -> Result<(), String> {
+    let folder = Path::new(dir).join(media::safe_filename(&info.title, "media"));
+    std::fs::create_dir_all(&folder)
+        .map_err(|e| format!("建目录 {} 失败: {e}", folder.display()))?;
+    if !info.animation_frames.is_empty() {
+        let path = unique_path(&folder, "frames", "json");
+        let data = serde_json::to_vec_pretty(&info.animation_frames).map_err(|e| e.to_string())?;
+        tokio::fs::write(&path, data)
+            .await
+            .map_err(|e| format!("写入 {}: {e}", path.display()))?;
+    }
+    for (index, asset) in info.assets.iter().enumerate() {
+        let stem = format!("{:02}", index + 1);
+        if asset.url.starts_with("alcedo-signal:") {
+            let (data, ct) = client
+                .read_signal_sticker(&asset.url)
+                .await
+                .map_err(|e| e.to_string())?;
+            let path = unique_path(&folder, &stem, &media::pick_ext(Some(ct), "", "webp"));
+            tokio::fs::write(&path, data)
+                .await
+                .map_err(|e| format!("写入 {}: {e}", path.display()))?;
+            continue;
+        }
+        if asset.kind == alcedo::AssetKind::Video && hls::looks_like_hls(&asset.url) {
+            hls::download(
+                &asset.url,
+                &headers_for(info, &asset.url),
+                &folder,
+                &stem,
+                u32::MAX,
+            )
+            .await?;
+            continue;
+        }
+        let ext = match asset.kind {
+            alcedo::AssetKind::Image => "jpg",
+            alcedo::AssetKind::Video => "mp4",
+            alcedo::AssetKind::Animation | alcedo::AssetKind::File => "bin",
+        };
+        fetch_to_file(
+            &asset.url,
+            headers_for(info, &asset.url),
+            &folder,
+            &stem,
+            ext,
+            &asset.label,
+            true,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn download_gallery(info: &VideoInfo, dir: &str) -> Result<(), String> {

@@ -216,8 +216,12 @@ fn build(state: &Value) -> Result<VideoInfo> {
 
     let formats = manifest_formats(photo, &video_url);
 
-    let width = util::u32_at(photo, &["width"]);
-    let height = util::u32_at(photo, &["height"]);
+    let primary = representations(photo).find(|rep| rep["url"].as_str() == Some(&video_url));
+    let dimensions = primary
+        .filter(|v| util::u32_at(v, &["width"]) > 0 && util::u32_at(v, &["height"]) > 0)
+        .unwrap_or(photo);
+    let width = util::u32_at(dimensions, &["width"]);
+    let height = util::u32_at(dimensions, &["height"]);
 
     Ok(VideoInfo {
         video_url: if images.is_empty() {
@@ -249,6 +253,8 @@ fn build(state: &Value) -> Result<VideoInfo> {
         duration: util::num_at(photo, &["duration"]) / 1000.0,
         width,
         height,
+        video_fps: primary.map_or(0.0, |v| util::frame_rate(v, "frameRate")),
+        video_bitrate: primary.map_or(0, |v| util::u64_at(v, &["avgBitrate"])),
         formats,
         ..Default::default()
     })
@@ -257,7 +263,7 @@ fn build(state: &Value) -> Result<VideoInfo> {
 /// 备用清晰度：有的作品会在 manifest 里给多档，跳过和默认档重复的那条。
 fn manifest_formats(photo: &Value, video_url: &str) -> Vec<Format> {
     let mut formats = Vec::new();
-    for rep in util::arr_at(photo, &["manifest", "adaptationSet", "0", "representation"]) {
+    for rep in representations(photo) {
         let u = util::str_at(rep, &["url"]);
         if u.is_empty() || u == video_url {
             continue;
@@ -283,6 +289,8 @@ fn manifest_formats(photo: &Value, video_url: &str) -> Vec<Format> {
             url: u,
             ext: "mp4".into(),
             height: short,
+            fps: util::frame_rate(rep, "frameRate"),
+            bitrate: util::u64_at(rep, &["avgBitrate"]),
             filesize: util::u64_at(rep, &["fileSize"]),
             ..Default::default()
         });
@@ -300,15 +308,14 @@ fn is_live_caption(caption: &str) -> bool {
     caption.contains("实况") || caption.to_ascii_lowercase().contains("live")
 }
 
-/// 图集的一张。路径自带前导 `/`，直接拼会多出一个斜杠；`atlas.list` 给的是 `.webp`，
-/// 同一路径的 `.jpg` 也有、分辨率一样（2026-10 实测 11 张图集张张都有）——换成 jpg，
-/// 存下来哪儿都能打开。
+fn representations(photo: &Value) -> impl Iterator<Item = &Value> {
+    util::arr_at(photo, &["manifest", "adaptationSet"])
+        .iter()
+        .flat_map(|group| util::arr_at(group, &["representation"]))
+}
+
 fn atlas_image(cdn: &str, path: &str) -> String {
-    let path = path.trim_start_matches('/');
-    let path = path
-        .strip_suffix(".webp")
-        .map_or_else(|| path.to_owned(), |p| format!("{p}.jpg"));
-    format!("https://{cdn}/{path}")
+    format!("https://{cdn}/{}", path.trim_start_matches('/'))
 }
 
 /// 配乐地址：`music` 是相对路径，主机在 `musicCdnList[0].cdn`。
@@ -456,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn atlas_images_are_jpg_without_double_slash() {
+    fn atlas_preserves_original_format_without_double_slash() {
         let state = state_with(
             json!({
                 "ext_params": {"atlas": {
@@ -471,7 +478,7 @@ mod tests {
         let info = build(&state).unwrap();
         assert_eq!(
             info.images[0].url,
-            "https://p2.a.yximgs.com/ufile/atlas/a_0.jpg"
+            "https://p2.a.yximgs.com/ufile/atlas/a_0.webp"
         );
         assert_eq!(
             info.images[1].url,
@@ -526,7 +533,7 @@ mod tests {
             json!({
                 "mainMvUrls": [{"url": "https://v/main.mp4"}],
                 "manifest": {"adaptationSet": [{"representation": [
-                    {"url": "https://v/avc.mp4", "width": 720, "height": 1280, "videoCodec": "avc"},
+                    {"url": "https://v/avc.mp4", "width": 720, "height": 1280, "videoCodec": "avc"}]},{"representation":[
                     {"url": "https://v/hevc.mp4", "width": 720, "height": 1280, "videoCodec": "hevc"}
                 ]}]}
             }),

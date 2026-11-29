@@ -9,10 +9,12 @@ use crate::model::{Source, VideoInfo};
 
 // 国内平台
 pub mod acfun;
+mod assets;
 pub mod bilibili;
 pub mod cctv;
 pub mod direct;
 pub mod douyin;
+mod douyin_live;
 pub mod huya;
 pub mod kuaishou;
 pub mod lishipin;
@@ -27,19 +29,32 @@ pub mod simple;
 pub mod sohu;
 pub mod toutiao;
 pub mod weibo;
+pub mod weishi;
 pub mod xigua;
 pub mod xinpianchang;
 
 // 海外平台
+pub mod animation;
+pub mod bili_assets;
 pub mod dailymotion;
+pub mod emotes;
 pub mod facebook;
+pub mod game_artwork;
+pub mod goofish;
 pub mod instagram;
+pub mod music;
 pub mod pinterest;
+pub mod pixiv;
 pub mod reddit;
+pub mod signal;
+pub mod steam;
+pub mod stickers;
+pub mod telegram;
 pub mod tiktok;
 pub mod twitch;
 pub mod twitter;
 pub mod vimeo;
+pub mod wechat;
 pub mod youtube;
 
 /// 按平台分发分享链接。
@@ -75,6 +90,29 @@ pub async fn dispatch(http: &Http, source: Source, url: &str) -> Result<VideoInf
         Source::TikTok => tiktok::parse(http, url).await,
         Source::Instagram => instagram::parse(http, url).await,
         Source::Threads => instagram::parse_threads(http, url).await,
+        Source::SevenTV => emotes::seven(http, url).await,
+        Source::BetterTTV => emotes::bttv(http, url).await,
+        Source::FrankerFaceZ => emotes::ffz(http, url).await,
+        Source::Discord => stickers::discord(http, url).await,
+        Source::Line => stickers::line(http, url).await,
+        Source::NotoEmoji => stickers::noto(http, url).await,
+        Source::Telegram => telegram::parse(http, url).await,
+        Source::HoYoPlay => game_artwork::hoyo(http, url).await,
+        Source::WutheringWaves => game_artwork::wuwa(http, url).await,
+        Source::MiYouShe => game_artwork::miyoushe(http, url).await,
+        Source::AppleMusic => music::apple(http, url).await,
+        Source::QQMusic => music::qq(http, url).await,
+        Source::NetEaseMusic => music::netease(http, url).await,
+        Source::HuaweiMusic => music::huawei(http, url).await,
+        Source::Pixiv => pixiv::parse(http, url).await,
+        Source::PixivSketch => pixiv::sketch(http, url).await,
+        Source::BiliAssets => bili_assets::parse(http, url).await,
+        Source::Steam => steam::parse(http, url).await,
+        Source::Signal => signal::parse(http, url).await,
+        Source::WeChatMP => wechat::article(http, url).await,
+        Source::WeChatChannels => wechat::channels(http, url).await,
+        Source::Goofish => goofish::parse(http, url).await,
+        Source::Animation => animation::parse(http, url).await,
         Source::Vimeo => vimeo::parse(http, url).await,
         Source::Facebook => facebook::parse(http, url).await,
         Source::Twitch => twitch::parse(http, url).await,
@@ -84,8 +122,47 @@ pub async fn dispatch(http: &Http, source: Source, url: &str) -> Result<VideoInf
     }
 }
 
+const fn id_url_prefix(source: Source) -> &'static str {
+    match source {
+        Source::Pixiv => "https://www.pixiv.net/artworks/",
+        Source::PixivSketch => "https://sketch.pixiv.net/items/",
+        Source::Telegram => "https://t.me/addstickers/",
+        Source::Steam => "https://store.steampowered.com/points/shop/reward/",
+        Source::Discord => "https://discord.com/stickers/",
+        Source::Threads => "https://www.threads.com/t/",
+        Source::Pinterest => "https://www.pinterest.com/pin/",
+        Source::Line => "https://store.line.me/stickershop/product/",
+        Source::SevenTV => "https://7tv.app/emotes/",
+        Source::BetterTTV => "https://betterttv.com/emotes/",
+        Source::FrankerFaceZ => "https://www.frankerfacez.com/emoticon/",
+        Source::WeChatMP => "https://mp.weixin.qq.com/s/",
+        Source::WeChatChannels => "https://weixin.qq.com/sph/",
+        Source::MiYouShe => "https://www.miyoushe.com/ys/article/",
+        Source::Goofish => "https://www.goofish.com/item?id=",
+        _ => "",
+    }
+}
+
 /// 按平台分发作品 ID。不是每个平台都能只凭 ID 还原出链接。
 pub async fn dispatch_id(http: &Http, source: Source, id: &str) -> Result<VideoInfo> {
+    if matches!(source, Source::AppleMusic | Source::HuaweiMusic)
+        && id.starts_with("https://")
+        && crate::registry::detect(id) == Some(source)
+    {
+        return dispatch(http, source, id).await;
+    }
+    let prefix = id_url_prefix(source);
+    if !prefix.is_empty() {
+        if !stickers::identifier(id, 100) {
+            return Err(Error::unsupported("作品编号格式无效"));
+        }
+        let url = format!("{prefix}{id}");
+        let mut info = dispatch(http, source, &url).await?;
+        if info.page_url.is_empty() {
+            info.page_url = url;
+        }
+        return Ok(info);
+    }
     match source {
         Source::DouYin => douyin::parse_id(http, id).await,
         Source::PiPiXia => pipixia::parse_id(http, id).await,
@@ -129,6 +206,29 @@ pub async fn dispatch_id(http: &Http, source: Source, id: &str) -> Result<VideoI
         | Source::Facebook
         | Source::Twitch
         | Source::Reddit
+        | Source::SevenTV
+        | Source::BetterTTV
+        | Source::FrankerFaceZ
+        | Source::Discord
+        | Source::Line
+        | Source::NotoEmoji
+        | Source::Telegram
+        | Source::HoYoPlay
+        | Source::WutheringWaves
+        | Source::MiYouShe
+        | Source::AppleMusic
+        | Source::QQMusic
+        | Source::NetEaseMusic
+        | Source::HuaweiMusic
+        | Source::Pixiv
+        | Source::PixivSketch
+        | Source::BiliAssets
+        | Source::Steam
+        | Source::Signal
+        | Source::WeChatMP
+        | Source::WeChatChannels
+        | Source::Goofish
+        | Source::Animation
         | Source::Pinterest => Err(Error::unsupported(format!(
             "{} 只能用完整分享链接解析",
             source.display_name()
@@ -228,3 +328,6 @@ mod tests {
         assert_eq!(err.reason, crate::Reason::Unsupported);
     }
 }
+
+#[cfg(test)]
+mod platform_tests;

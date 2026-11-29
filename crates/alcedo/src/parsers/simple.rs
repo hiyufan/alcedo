@@ -27,38 +27,7 @@ fn check_code(json: &Value, code_path: &[&str], ok: i64, msg_paths: &[&[&str]]) 
 
 // ---------------------------------------------------------------- 微视
 
-/// 解析一条微视分享链接。
-pub async fn weishi(http: &Http, url: &str) -> Result<VideoInfo> {
-    weishi_id(http, &util::query_param(url, "id")?).await
-}
-
-/// 已知微视作品 ID 时直接解析。
-pub async fn weishi_id(http: &Http, id: &str) -> Result<VideoInfo> {
-    let api = format!("https://h5.weishi.qq.com/webapp/json/weishi/WSH5GetPlayPage?feedid={id}");
-    let json = http.get_json(&api).await?;
-    check_code(&json, &["ret"], 0, &[&["msg"]])?;
-
-    let errmsg = util::str_at(&json, &["data", "errmsg"]);
-    if !errmsg.is_empty() {
-        return Err(Error::restricted(errmsg));
-    }
-
-    let feed = util::arr_at(&json, &["data", "feeds"])
-        .first()
-        .ok_or_else(|| Error::deleted("微视没有返回作品"))?;
-
-    Ok(VideoInfo {
-        video_url: util::str_at(feed, &["video_url"]),
-        cover_url: util::str_at(feed, &["images", "0", "url"]),
-        title: util::str_at(feed, &["feed_desc_withat"]),
-        author: Author::new(
-            util::id_at(feed, &["id"]),
-            util::str_at(feed, &["poster", "nick"]),
-            util::str_at(feed, &["poster", "avatar"]),
-        ),
-        ..Default::default()
-    })
-}
+pub use super::weishi::{parse as weishi, parse_id as weishi_id};
 
 // ---------------------------------------------------------------- 最右
 
@@ -158,7 +127,9 @@ pub async fn pipigaoxiao(http: &Http, url: &str) -> Result<VideoInfo> {
     let parsed = url::Url::parse(url)?;
     let id = parsed
         .path()
-        .trim_start_matches("/pp/post/")
+        .strip_prefix("/pp/post/")
+        .or_else(|| parsed.path().strip_prefix("/spacey/post/"))
+        .ok_or_else(|| Error::unsupported("请提供皮皮搞笑作品链接"))?
         .trim_matches('/')
         .to_owned();
     if id.is_empty() {

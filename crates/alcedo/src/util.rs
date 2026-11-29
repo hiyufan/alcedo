@@ -45,9 +45,7 @@ pub fn extract_url(text: &str) -> Option<&str> {
     // 链接到空白、中文或常见的收尾标点为止
     let end = rest
         .char_indices()
-        .find(|(_, c)| {
-            c.is_whitespace() || !c.is_ascii() || matches!(c, '"' | '\'' | '<' | '>' | '，' | '。')
-        })
+        .find(|(_, c)| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '，' | '。'))
         .map_or(rest.len(), |(i, _)| i);
     let url = rest[..end].trim_end_matches(['.', ',', ')', ']', '}', '、']);
     (url.len() > "https://".len()).then_some(url)
@@ -292,6 +290,23 @@ pub fn u64_at(value: &Value, path: &[&str]) -> u64 {
 /// 取 `u32`，超出范围时夹到上界。
 pub fn u32_at(value: &Value, path: &[&str]) -> u32 {
     u32::try_from(u64_at(value, path)).unwrap_or(u32::MAX)
+}
+
+/// 平台帧率可以是数字、十进制字符串或分数（如 30000/1001）。
+pub fn frame_rate(value: &Value, field: &str) -> f64 {
+    let rate = match value
+        .get(field)
+        .and_then(Value::as_str)
+        .and_then(|s| s.split_once('/'))
+    {
+        Some((n, d)) => n.parse::<f64>().unwrap_or_default() / d.parse::<f64>().unwrap_or_default(),
+        None => num_at(value, &[field]),
+    };
+    if rate.is_finite() && rate > 0.0 {
+        rate
+    } else {
+        0.0
+    }
 }
 
 /// 数组；不是数组就给个空切片。

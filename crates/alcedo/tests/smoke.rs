@@ -422,8 +422,7 @@ async fn bytedance_guest_identity() {
     let Some(ttwid) = ttwid else {
         panic!("重试 3 次都领不到 ttwid——这个端点一直是免签名的，挂了说明抖音改了规则");
     };
-    println!("ttwid = {}…", &ttwid[..ttwid.len().min(24)]);
-    assert!(ttwid.len() > 20, "ttwid 看着不像真的: {ttwid}");
+    assert!(ttwid.len() > 20, "收到的游客身份长度异常");
 
     // 第二次该走缓存，不再发请求
     let second = alcedo::http::identity::bytedance_ttwid(&http).await;
@@ -432,4 +431,62 @@ async fn bytedance_guest_identity() {
         Some(ttwid.as_str()),
         "同一份身份该被复用"
     );
+}
+
+/// Public examples for the original assets, catalogs and live quality paths.
+#[tokio::test]
+#[ignore = "requires public platform APIs"]
+async fn native_artwork_and_directories() {
+    let client = Client::new().unwrap();
+    for (link, source) in [
+        (
+            "https://music.apple.com/cn/album/midnights/1645937249",
+            "applemusic",
+        ),
+        (
+            "https://y.qq.com/n/ryqq_v2/songDetail/004AcnOZ1c6wfq",
+            "qqmusic",
+        ),
+        ("https://y.music.163.com/m/song?id=186016", "netease"),
+        (
+            "https://store.line.me/stickershop/product/5428032/en",
+            "line",
+        ),
+        (
+            "https://www.pinterest.com/pin/664281013778109217/",
+            "pinterest",
+        ),
+        ("https://7tv.app/emote-sets/global","7tv"),
+        ("https://betterttv.com/emotes/global","bttv"),
+        ("https://www.frankerfacez.com/set/global","ffz"),
+        ("https://discord.com/sticker-packs/847199849233514549","discord"),
+        ("https://fonts.gstatic.com/s/e/notoemoji/latest/1f600/512.webp","notoemoji"),
+        ("https://www.miyoushe.com/ys/article/58035676","miyoushe"),
+        ("https://www.bilibili.com/h5/mall/suit/detail?id=213431001","bilibiliassets"),
+        ("https://sketch.pixiv.net/@acesel","pixivsketch"),
+        ("https://mp.weixin.qq.com/s/h25Em2pv92Vowyt5ki_ISQ","wechatmp"),
+        ("https://weixin.qq.com/sph/AYtCGrpUgl","wechatchannels"),
+        ("https://portal-drcn.music.dbankcloud.cn/music-apph5-service/h5/index.html#/musicshare/1?id=2168177","huaweimusic"),
+        ("https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getAllGameBasicInfo?game_id=1Z8W5NHUQb","hoyoplay"),
+        ("https://prod-alicdn-gamestarter.kurogame.com/launcher/launcher/50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c/G153/index.json","wutheringwaves"),
+        ("https://h5.m.goofish.com/item?itemId=977343683777&id=977343683777","goofish"),
+        ("https://t.me/telegram/459", "telegram"),
+        ("https://store.steampowered.com/app/620", "steam"),
+        ("https://www.pixiv.net/ranking.php?mode=daily", "pixiv"),
+        ("https://video.weishi.qq.com/5D41bben", "weishi"),
+    ] {
+        let info = client
+            .parse(link)
+            .await
+            .unwrap_or_else(|err| panic!("{source}: {err}"));
+        assert_eq!(info.source.unwrap().as_str(), source);
+        if info.is_directory {
+            assert!(!info.entries.is_empty(), "{source}");
+        } else {
+            assert!(
+                !info.assets.is_empty() || !info.video_url.is_empty() || !info.images.is_empty(),
+                "{source}"
+            );
+        }
+    }
 }

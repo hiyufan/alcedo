@@ -290,12 +290,15 @@ async fn parse(
                 .and_then(alcedo::registry::detect)
                 .map_or("-", Source::as_str);
             let r = state.client.parse(&url).await;
-            (url, label, r)
+            let origin = alcedo::util::extract_url(&url)
+                .and_then(alcedo::util::host_of)
+                .unwrap_or_default();
+            (origin, label, r)
         }
         (None, Some(src), Some(id)) => match Source::from_str(&src) {
             Ok(s) => {
                 let r = state.client.parse_id(s, &id).await;
-                (format!("{src}:{id}"), s.as_str(), r)
+                (src, s.as_str(), r)
             }
             Err(_) => {
                 return error_response(Reason::Unsupported, &format!("认不出这个平台: {src}"));
@@ -403,7 +406,11 @@ fn signed_media_path(url: &str) -> String {
 /// `?media=1` 时响应里附带的 `media` 字段：直链 → 签名代理地址。
 /// 浏览器拿代理地址就能播 / 能下载，CDN 的 Referer 与跳转都不用上层操心。
 fn media_map(info: &VideoInfo) -> BTreeMap<String, String> {
+    if info.source == Some(Source::Animation) {
+        return BTreeMap::new();
+    }
     let mut raw: Vec<&str> = vec![info.video_url.as_str(), info.cover_url.as_str()];
+    raw.extend(info.assets.iter().map(|a| a.url.as_str()));
     for img in &info.images {
         raw.push(img.url.as_str());
         raw.push(img.live_photo_url.as_str());
@@ -448,6 +455,12 @@ async fn media(
         q.s.as_deref().unwrap_or("").as_bytes(),
     ) {
         return forbidden("签名不对，这个地址不是解析结果里给的");
+    }
+    if q.url.starts_with("alcedo-signal:") {
+        return match state.client.read_signal_sticker(&q.url).await {
+            Ok((bytes, ct)) => ([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response(),
+            Err(err) => error_response(err.reason, &err.to_string()),
+        };
     }
     let parsed = match url::Url::parse(&q.url) {
         Ok(u) => u,

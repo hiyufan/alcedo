@@ -12,6 +12,7 @@ use crate::model::Source;
 static DOMAINS: &[(&str, Source)] = &[
     // ---- 国内 ----
     ("douyin.com", Source::DouYin),
+    ("webcast.amemv.com", Source::DouYin),
     ("iesdouyin.com", Source::DouYin),
     ("kuaishou.com", Source::KuaiShou),
     ("chenzhongtech.com", Source::KuaiShou),
@@ -32,6 +33,7 @@ static DOMAINS: &[(&str, Source)] = &[
     ("ixigua.com", Source::XiGua),
     ("toutiao.com", Source::TouTiao),
     ("pearvideo.com", Source::LiShiPin),
+    ("h5.ippzone.com", Source::PiPiGaoXiao),
     ("pipigx.com", Source::PiPiGaoXiao),
     ("ippzone.com", Source::PiPiGaoXiao),
     ("huya.com", Source::HuYa),
@@ -79,7 +81,76 @@ static DOMAINS: &[(&str, Source)] = &[
     ("reddit.com", Source::Reddit),
     ("redd.it", Source::Reddit),
     ("pinterest.com", Source::Pinterest),
+    ("pinterest.co.uk", Source::Pinterest),
+    ("pinterest.ca", Source::Pinterest),
+    ("pinterest.de", Source::Pinterest),
+    ("pinterest.fr", Source::Pinterest),
+    ("pinterest.jp", Source::Pinterest),
+    ("pinterest.com.au", Source::Pinterest),
+    ("pinterest.es", Source::Pinterest),
+    ("pinterest.it", Source::Pinterest),
+    ("pinterest.co.kr", Source::Pinterest),
+    ("pinterest.pt", Source::Pinterest),
+    ("pinterest.ch", Source::Pinterest),
+    ("pinterest.at", Source::Pinterest),
+    ("pinterest.nz", Source::Pinterest),
+    ("pinterest.com.mx", Source::Pinterest),
     ("pin.it", Source::Pinterest),
+    ("7tv.app", Source::SevenTV),
+    ("7tv.io", Source::SevenTV),
+    ("betterttv.com", Source::BetterTTV),
+    ("frankerfacez.com", Source::FrankerFaceZ),
+    ("discord.com", Source::Discord),
+    ("cdn.discordapp.com", Source::Discord),
+    ("media.discordapp.net", Source::Discord),
+    ("store.line.me", Source::Line),
+    ("line.me", Source::Line),
+    ("fonts.gstatic.com", Source::NotoEmoji),
+    ("t.me", Source::Telegram),
+    ("telegram.me", Source::Telegram),
+    ("telegram.dog", Source::Telegram),
+    ("stickers.wiki", Source::Telegram),
+    ("hyp-api.mihoyo.com", Source::HoYoPlay),
+    (
+        "prod-alicdn-gamestarter.kurogame.com",
+        Source::WutheringWaves,
+    ),
+    ("miyoushe.com", Source::MiYouShe),
+    ("music.apple.com", Source::AppleMusic),
+    ("y.qq.com", Source::QQMusic),
+    ("music.163.com", Source::NetEaseMusic),
+    ("163cn.tv", Source::NetEaseMusic),
+    ("portal-drcn.music.dbankcloud.cn", Source::HuaweiMusic),
+    ("portal-drcn.music.cloud.huawei.com", Source::HuaweiMusic),
+    ("api-drcn.music.hicloud.com", Source::HuaweiMusic),
+    ("portal-drcn.music.hicloud.com", Source::HuaweiMusic),
+    ("url.cloud.huawei.com", Source::HuaweiMusic),
+    ("pixiv.net", Source::Pixiv),
+    ("pixiv.me", Source::Pixiv),
+    ("i.pximg.net", Source::Pixiv),
+    ("phixiv.net", Source::Pixiv),
+    ("ppxiv.net", Source::Pixiv),
+    ("pixiv.cat", Source::Pixiv),
+    ("pixiv.re", Source::Pixiv),
+    ("sketch.pixiv.net", Source::PixivSketch),
+    ("store.steampowered.com", Source::Steam),
+    ("steamcommunity.com", Source::Steam),
+    ("s.team", Source::Steam),
+    ("signal.art", Source::Signal),
+    ("mp.weixin.qq.com", Source::WeChatMP),
+    ("channels.weixin.qq.com", Source::WeChatChannels),
+    ("weixin.qq.com", Source::WeChatChannels),
+    ("goofish.com", Source::Goofish),
+    ("2.taobao.com", Source::Goofish),
+    ("m.tb.cn", Source::Goofish),
+    ("e.tb.cn", Source::Goofish),
+    ("item.taobao.com", Source::Goofish),
+    ("a.m.taobao.com", Source::Goofish),
+    ("h5.m.taobao.com", Source::Goofish),
+    ("main.m.taobao.com", Source::Goofish),
+    ("detail.tmall.com", Source::Goofish),
+    ("detail.m.tmall.com", Source::Goofish),
+    ("detail.tmall.hk", Source::Goofish),
     ("dailymotion.com", Source::DailyMotion),
     ("dai.ly", Source::DailyMotion),
 ];
@@ -94,23 +165,50 @@ fn host_matches(host: &str, domain: &str) -> bool {
         && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
 }
 
+pub(crate) fn generic_shortlink(link: &str) -> bool {
+    let Ok(url) = url::Url::parse(link) else {
+        return false;
+    };
+    matches!(
+        url.host_str().map(|h| h.strip_prefix("www.").unwrap_or(h)),
+        Some(
+            "t.cn"
+                | "sinaurl.cn"
+                | "bit.ly"
+                | "tinyurl.com"
+                | "is.gd"
+                | "ow.ly"
+                | "buff.ly"
+                | "cutt.ly"
+                | "rebrand.ly"
+        )
+    )
+}
+
 /// 这个链接属于哪个平台。识别不出来返回 `None`。
 pub fn detect(url: &str) -> Option<Source> {
-    let host = crate::util::host_of(url)?;
+    let parsed = url::Url::parse(url).ok()?;
+    if crate::parsers::animation::extension(&parsed).is_some() {
+        return Some(Source::Animation);
+    }
+    if crate::parsers::wechat::is_channels(&parsed) {
+        return Some(Source::WeChatChannels);
+    }
+    if crate::parsers::bili_assets::matches(&parsed) {
+        return Some(Source::BiliAssets);
+    }
+    let host = parsed.host_str()?;
     // 取最长匹配：tv.sohu.com 这种更具体的条目要赢过 sohu.com
     DOMAINS
         .iter()
-        .filter(|(d, _)| host_matches(&host, d))
+        .filter(|(d, _)| host_matches(host, d))
         .max_by_key(|(d, _)| d.len())
         .map(|(_, s)| *s)
 }
 
 /// 支持的平台清单，给 CLI / 文档用。
 pub fn supported() -> Vec<Source> {
-    let mut all: Vec<Source> = DOMAINS.iter().map(|(_, s)| *s).collect();
-    all.sort();
-    all.dedup();
-    all
+    Source::ALL.to_vec()
 }
 
 /// 解析这个平台时**第一个**会连上的主机。
@@ -158,12 +256,38 @@ pub const fn warmup_host(source: Source) -> Option<&'static str> {
         | Source::LvZhou
         | Source::MeiPai
         | Source::XinPianChang
+        | Source::SevenTV
+        | Source::BetterTTV
+        | Source::FrankerFaceZ
+        | Source::Discord
+        | Source::Line
+        | Source::NotoEmoji
+        | Source::Telegram
+        | Source::HoYoPlay
+        | Source::WutheringWaves
+        | Source::MiYouShe
+        | Source::AppleMusic
+        | Source::QQMusic
+        | Source::NetEaseMusic
+        | Source::HuaweiMusic
+        | Source::Pixiv
+        | Source::PixivSketch
+        | Source::BiliAssets
+        | Source::Steam
+        | Source::Signal
+        | Source::WeChatMP
+        | Source::WeChatChannels
+        | Source::Goofish
+        | Source::Animation
         | Source::Facebook => return None,
     })
 }
 
 /// 某个平台认哪些域名。
 pub fn domains_of(source: Source) -> Vec<&'static str> {
+    if source == Source::BiliAssets {
+        return vec!["www.bilibili.com", "m.bilibili.com", "bilibili.com"];
+    }
     DOMAINS
         .iter()
         .filter(|(_, s)| *s == source)
@@ -277,7 +401,11 @@ mod tests {
     #[test]
     fn every_source_has_at_least_one_domain() {
         for s in supported() {
-            assert!(!domains_of(s).is_empty(), "{s} 没有域名");
+            if s == Source::Animation {
+                assert_eq!(detect("https://example.org/gallery/demo.pag"), Some(s));
+            } else {
+                assert!(!domains_of(s).is_empty(), "{s} 没有域名");
+            }
         }
     }
 }

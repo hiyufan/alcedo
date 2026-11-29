@@ -31,7 +31,57 @@ pub async fn parse(http: &Http, url: &str) -> Result<VideoInfo> {
         .await?;
     resp.error_for_status()?;
     let html = resp.text();
-    build(&html)
+    if Html::parse_document(&html)
+        .select(&SHARE_BTN)
+        .any(|el| el.value().attr("data-video").is_some_and(|v| !v.is_empty()))
+    {
+        return build(&html);
+    }
+    let parsed = url::Url::parse(url)?;
+    let id = parsed
+        .path()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|v| !v.is_empty() && v.len() <= 20 && v.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| Error::unsupported("美拍链接没有作品编号"))?;
+    let page = if html.contains("window.PHPDATA") {
+        html.into_owned()
+    } else {
+        http.get_text(&format!("https://www.meipai.com/media/{id}"))
+            .await?
+    };
+    let raw = crate::util::json_after(&page, "window.PHPDATA")
+        .ok_or_else(|| Error::parse("美拍没有作品数据"))?;
+    let data: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| Error::parse("美拍数据无效"))?;
+    let media = &data["mediaInfo"];
+    if crate::util::id_at(media, &["id"]) != id {
+        return Err(Error::parse("美拍作品编号不匹配"));
+    }
+    let mut info = VideoInfo {
+        video_url: decode_video(
+            media["video"]
+                .as_str()
+                .ok_or_else(|| Error::restricted("美拍没有公开视频"))?,
+        )?,
+        title: Html::parse_fragment(&crate::util::first_str(
+            media,
+            &[&["caption_origin"], &["caption"]],
+        ))
+        .root_element()
+        .text()
+        .collect(),
+        cover_url: prefix_scheme(&crate::util::str_at(media, &["cover_pic"])),
+        author: Author::new(
+            crate::util::id_at(media, &["user", "id"]),
+            crate::util::str_at(media, &["user", "screen_name"]),
+            prefix_scheme(&crate::util::str_at(media, &["user", "avatar"])),
+        ),
+        ..Default::default()
+    };
+    info.set_header("Referer", "https://www.meipai.com/");
+    Ok(info)
 }
 
 fn build(html: &str) -> Result<VideoInfo> {
@@ -115,7 +165,14 @@ fn decode_video(encoded: &str) -> Result<String> {
         .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(step2.as_bytes()))
         .map_err(|_| bad())?;
     let path = String::from_utf8(raw).map_err(|_| bad())?;
-    Ok(format!("https:{path}"))
+    let url = prefix_scheme(&path);
+    if !matches!(
+        url::Url::parse(&url).ok().as_ref().map(url::Url::scheme),
+        Some("https" | "http")
+    ) {
+        return Err(bad());
+    }
+    Ok(url)
 }
 
 /// 取出 `s[i..i+len]` 这一段，把它从后半部分里**全部**删掉，再拼回来。

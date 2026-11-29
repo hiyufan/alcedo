@@ -65,6 +65,52 @@ pub enum Source {
     Sohu,
     /// 央视网
     CCTV,
+    /// 7TV
+    SevenTV,
+    /// BetterTTV
+    BetterTTV,
+    /// FrankerFaceZ
+    FrankerFaceZ,
+    /// Discord
+    Discord,
+    /// LINE
+    Line,
+    /// Noto Emoji
+    NotoEmoji,
+    /// Telegram
+    Telegram,
+    /// HoYoPlay
+    HoYoPlay,
+    /// 鸣潮
+    WutheringWaves,
+    /// 米游社
+    MiYouShe,
+    /// Apple Music
+    AppleMusic,
+    /// QQ音乐
+    QQMusic,
+    /// 网易云音乐
+    NetEaseMusic,
+    /// 华为音乐
+    HuaweiMusic,
+    /// Pixiv
+    Pixiv,
+    /// Pixiv Sketch
+    PixivSketch,
+    /// B站装扮
+    BiliAssets,
+    /// Steam
+    Steam,
+    /// Signal
+    Signal,
+    /// 微信公众号
+    WeChatMP,
+    /// 微信视频号
+    WeChatChannels,
+    /// 闲鱼
+    Goofish,
+    /// 动画文件
+    Animation,
     // ---- 海外 ----
     /// X（原 Twitter）
     Twitter,
@@ -129,6 +175,29 @@ impl Source {
             Source::Twitch => "twitch",
             Source::Reddit => "reddit",
             Source::Pinterest => "pinterest",
+            Source::SevenTV => "7tv",
+            Source::BetterTTV => "bttv",
+            Source::FrankerFaceZ => "ffz",
+            Source::Discord => "discord",
+            Source::Line => "line",
+            Source::NotoEmoji => "notoemoji",
+            Source::Telegram => "telegram",
+            Source::HoYoPlay => "hoyoplay",
+            Source::WutheringWaves => "wutheringwaves",
+            Source::MiYouShe => "miyoushe",
+            Source::AppleMusic => "applemusic",
+            Source::QQMusic => "qqmusic",
+            Source::NetEaseMusic => "netease",
+            Source::HuaweiMusic => "huaweimusic",
+            Source::Pixiv => "pixiv",
+            Source::PixivSketch => "pixivsketch",
+            Source::BiliAssets => "bilibiliassets",
+            Source::Steam => "steam",
+            Source::Signal => "signal",
+            Source::WeChatMP => "wechatmp",
+            Source::WeChatChannels => "wechatchannels",
+            Source::Goofish => "goofish",
+            Source::Animation => "animation",
             Source::DailyMotion => "dailymotion",
         }
     }
@@ -171,6 +240,29 @@ impl Source {
             Source::Twitch => "Twitch",
             Source::Reddit => "Reddit",
             Source::Pinterest => "Pinterest",
+            Source::SevenTV => "7TV",
+            Source::BetterTTV => "BetterTTV",
+            Source::FrankerFaceZ => "FrankerFaceZ",
+            Source::Discord => "Discord",
+            Source::Line => "LINE",
+            Source::NotoEmoji => "Noto Emoji",
+            Source::Telegram => "Telegram",
+            Source::HoYoPlay => "HoYoPlay",
+            Source::WutheringWaves => "鸣潮",
+            Source::MiYouShe => "米游社",
+            Source::AppleMusic => "Apple Music",
+            Source::QQMusic => "QQ音乐",
+            Source::NetEaseMusic => "网易云音乐",
+            Source::HuaweiMusic => "华为音乐",
+            Source::Pixiv => "Pixiv",
+            Source::PixivSketch => "Pixiv Sketch",
+            Source::BiliAssets => "B站装扮",
+            Source::Steam => "Steam",
+            Source::Signal => "Signal",
+            Source::WeChatMP => "微信公众号",
+            Source::WeChatChannels => "微信视频号",
+            Source::Goofish => "闲鱼",
+            Source::Animation => "动画文件",
             Source::DailyMotion => "Dailymotion",
         }
     }
@@ -189,6 +281,19 @@ impl Source {
                 | Source::Twitch
                 | Source::Reddit
                 | Source::Pinterest
+                | Source::SevenTV
+                | Source::BetterTTV
+                | Source::FrankerFaceZ
+                | Source::Discord
+                | Source::Line
+                | Source::NotoEmoji
+                | Source::Telegram
+                | Source::AppleMusic
+                | Source::Pixiv
+                | Source::PixivSketch
+                | Source::Steam
+                | Source::Signal
+                | Source::Animation
                 | Source::DailyMotion
         )
     }
@@ -232,6 +337,29 @@ impl Source {
         Source::Twitch,
         Source::Reddit,
         Source::Pinterest,
+        Source::SevenTV,
+        Source::BetterTTV,
+        Source::FrankerFaceZ,
+        Source::Discord,
+        Source::Line,
+        Source::NotoEmoji,
+        Source::Telegram,
+        Source::HoYoPlay,
+        Source::WutheringWaves,
+        Source::MiYouShe,
+        Source::AppleMusic,
+        Source::QQMusic,
+        Source::NetEaseMusic,
+        Source::HuaweiMusic,
+        Source::Pixiv,
+        Source::PixivSketch,
+        Source::BiliAssets,
+        Source::Steam,
+        Source::Signal,
+        Source::WeChatMP,
+        Source::WeChatChannels,
+        Source::Goofish,
+        Source::Animation,
         Source::DailyMotion,
     ];
 
@@ -240,6 +368,14 @@ impl Source {
     /// 不叫 `from_str` 是为了不和 [`std::str::FromStr`] 撞名——那个 trait 也实现了，
     /// 见下面；两个同名方法在调用点很容易选错。
     pub fn from_id(s: &str) -> Option<Source> {
+        let s = match s {
+            "noto-emoji" => "notoemoji",
+            "bilibili-assets" => "bilibiliassets",
+            "pixiv-sketch" => "pixivsketch",
+            "wechat-mp" => "wechatmp",
+            "wechat-channels" => "wechatchannels",
+            other => other,
+        };
         Source::ALL.iter().copied().find(|v| v.as_str() == s)
     }
 }
@@ -340,6 +476,79 @@ impl Image {
     }
 }
 
+/// 帖子中一项独立的可下载素材，按来源顺序排列。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaAsset {
+    /// 图片、视频、动画或其他原始文件。
+    pub kind: AssetKind,
+    /// 素材文件地址。
+    pub url: String,
+    /// 原平台的素材名称。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+/// 独立素材的类型；同一视频的画质变体仍然放在 formats。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    /// 静态图。
+    Image,
+    /// 视频文件。
+    Video,
+    /// 动画文件。
+    Animation,
+    /// 其他原始文件。
+    File,
+}
+
+impl MediaAsset {
+    /// 从类型和文件地址构造未命名素材。
+    pub fn new(kind: AssetKind, url: impl Into<String>) -> Self {
+        Self {
+            kind,
+            url: url.into(),
+            label: String::new(),
+        }
+    }
+}
+
+/// 目录中的作品链接。目录不会自动递归下载。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentEntry {
+    /// 可再次传给 Client::parse 的作品链接。
+    pub url: String,
+    /// 作品标题。
+    pub title: String,
+}
+
+/// 平台公开的纯文本作品。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextDocument {
+    /// 文档标题。
+    pub title: String,
+    /// UTF-8 原文。
+    pub text: String,
+}
+
+/// Ugoira 帧包中的帧名和展示时长。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnimationFrame {
+    /// 帧在压缩包中的文件名。
+    pub file: String,
+    /// 展示时长，毫秒。
+    pub delay: u32,
+}
+/// 一档公开直播播放地址。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveStream {
+    /// 来源展示名。
+    pub label: String,
+    /// FLV 播放地址。
+    pub flv_url: String,
+    /// HLS 播放地址。
+    pub hls_url: String,
+}
 /// 一档清晰度。
 ///
 /// `url` 非空表示可直接下载的直链；为空而 `video_url` 非空，表示音视频分离
@@ -355,6 +564,12 @@ pub struct Format {
     pub ext: String,
     /// 视频短边高度；纯音频为 0
     pub height: u32,
+    /// 每秒帧数，未知时省略。
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub fps: f64,
+    /// 来源报告的平均码率（bit/s）。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub bitrate: u64,
     /// 预估体积（字节），未知为 0
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub filesize: u64,
@@ -447,6 +662,27 @@ pub struct VideoInfo {
     /// 背景音乐地址
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub music_url: String,
+    /// 直播流地址，仅供用户播放器播放。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub streams: Vec<LiveStream>,
+    /// Ugoira 原始播放时序。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation_frames: Vec<AnimationFrame>,
+    /// 此结果是可独立翻页的目录，空目录也可正常返回。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_directory: bool,
+    /// 目录中的独立作品。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<ContentEntry>,
+    /// 目录下一页链接。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next_page_url: String,
+    /// 小说等纯文本作品。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<TextDocument>,
+    /// 按帖子原序排列的独立素材。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<MediaAsset>,
     /// 图集
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
@@ -469,6 +705,12 @@ pub struct VideoInfo {
     /// 默认档的高，未知为 0
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub height: u32,
+    /// 默认视频的实际帧率。
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub video_fps: f64,
+    /// 默认视频的平均码率（bit/s）。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub video_bitrate: u64,
     /// 其余清晰度档位
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub formats: Vec<Format>,
@@ -489,7 +731,12 @@ pub struct VideoInfo {
 impl VideoInfo {
     /// 一条内容都没解析出来
     pub fn is_empty(&self) -> bool {
-        self.video_url.is_empty()
+        !self.is_directory
+            && self.video_url.is_empty()
+            && self.streams.is_empty()
+            && self.entries.is_empty()
+            && self.documents.is_empty()
+            && self.assets.is_empty()
             && self.images.is_empty()
             && self.music_url.is_empty()
             && self.formats.is_empty()
@@ -505,6 +752,41 @@ impl VideoInfo {
         self.video_headers.insert(k.into(), v.into());
     }
 
+    /// 返回最清晰的下载档，同时比较默认播放地址和单独列出的档位。
+    pub fn best_video_format(&self) -> Option<Format> {
+        let silent_video_track = self
+            .formats
+            .iter()
+            .any(|f| f.needs_merge() && f.video_url == self.video_url);
+        let preview = (!self.video_url.is_empty() && !silent_video_track).then(|| Format {
+            fps: self.video_fps,
+            bitrate: self.video_bitrate,
+            ..Format::direct(
+                "默认档",
+                &self.video_url,
+                short_side(self.width, self.height),
+            )
+        });
+        self.formats
+            .iter()
+            .filter(|f| f.height > 0)
+            .fold(preview, |best, f| {
+                let better = best.as_ref().is_none_or(|b| {
+                    f.height
+                        .cmp(&b.height)
+                        .then_with(|| f.fps.total_cmp(&b.fps))
+                        .then_with(|| f.bitrate.cmp(&b.bitrate))
+                        .is_gt()
+                });
+                if better {
+                    Some(f.clone())
+                } else {
+                    best
+                }
+            })
+            .or_else(|| self.formats.first().cloned())
+    }
+
     /// 按短边从高到低排好序，并去掉重复档位。
     ///
     /// 各家解析器塞进来的顺序五花八门，前端要的是"第一档就是最清晰的"。
@@ -514,18 +796,19 @@ impl VideoInfo {
         self.formats.sort_by(|a, b| {
             b.height
                 .cmp(&a.height)
-                .then_with(|| a.codec.cmp(&b.codec))
-                .then_with(|| b.filesize.cmp(&a.filesize))
+                .then_with(|| b.fps.total_cmp(&a.fps))
+                .then_with(|| b.bitrate.cmp(&a.bitrate))
         });
-        let mut seen: Vec<(u32, &str, &str)> = Vec::with_capacity(self.formats.len());
-        let mut keep = Vec::with_capacity(self.formats.len());
-        for f in &self.formats {
-            let key = (f.height, f.codec.as_str(), f.ext.as_str());
-            keep.push(!seen.contains(&key));
-            seen.push(key);
-        }
-        let mut it = keep.into_iter();
-        self.formats.retain(|_| it.next().unwrap_or(true));
+        let mut seen = std::collections::HashSet::with_capacity(self.formats.len());
+        self.formats.retain(|f| {
+            seen.insert((
+                f.height,
+                f.fps.to_bits(),
+                f.bitrate,
+                f.codec.clone(),
+                f.ext.clone(),
+            ))
+        });
     }
 }
 
@@ -578,7 +861,7 @@ mod tests {
     #[test]
     fn all_list_is_complete() {
         // 漏一个的话 from_str 和反序列化就会对它失效, 但编译器不会提醒
-        assert_eq!(Source::ALL.len(), 36, "新增平台后要同步 Source::ALL");
+        assert_eq!(Source::ALL.len(), 59, "新增平台后要同步 Source::ALL");
     }
 
     #[test]

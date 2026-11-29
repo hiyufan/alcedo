@@ -10,9 +10,12 @@
 直链能打开；实网冒烟新增两条头条用例。微博 App 分享链接、rednote、tt.site 只有离线样本测试。
 
 ### 破坏性变更
+- 新增 23 个来源。对 `Source` 做穷尽匹配的 Rust 调用方需要补充分支。直接构造 `VideoInfo` 或 `Format` 的代码可用 `..Default::default()` 补全新增字段。旧版 JSON 可继续反序列化。
 - `Source` 新增 `TouTiao`。对 `Source` 做穷尽 `match` 的下游代码需要补上这一项
 
 ### 新增
+- 原生解析音乐封面、游戏素材、贴纸、Pixiv、微信公众号、视频号、闲鱼及动画文件，详见 README。库、CLI 和 HTTP 共用来源注册表。
+- 有序多素材、目录翻页、文稿、Ugoira 帧时序及抖音直播地址。Signal 贴纸通过同进程引用读取。
 - 今日头条（第 36 个平台）：微头条 `m.toutiao.com/w/<id>` 取帖子里的全部图片、正文和作者；
   头条视频 `/video/<id>` 和西瓜一样已并入抖音，作品 ID 就是 aweme_id，走抖音解析器，不用 yt-dlp；
   App「复制链接」的 `m.toutiao.com/is/` 短链跟到上面两种。头条文章直接说明暂不支持
@@ -24,6 +27,7 @@
 - TikTok App 分享的 `tt.site` 短链
 
 ### 修复
+- 下载最高画质时同时比较默认视频和其他档位，保留同分辨率的不同帧率。快手读取全部适配集，微视核对作品编号并读取 MP4 视频轨，Instagram、Threads 和 Pinterest 保留混合媒体顺序。
 - 小红书跳到 `/404/sec_…` 安全页时报"已删除"并停止重试。同样的跳转多半是临时拦截，现在归为
   `restricted`：带 xsec_token 的提示隔段时间再试，不带的长链接提示在 App 里重新复制完整分享链接；
   300012 / 300013 安全限制归为 `blocked` 并给出错误码；`/website-login/` 登录页归为 `login`

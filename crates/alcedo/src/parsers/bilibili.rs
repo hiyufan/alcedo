@@ -26,6 +26,11 @@ pub async fn parse(http: &Http, url: &str) -> Result<VideoInfo> {
     match target_from_url(http, url).await? {
         Target::Video { id, page } => parse_part(http, &id, page).await,
         Target::Opus(id) => parse_opus(http, &id).await,
+        Target::Assets(link) => {
+            let mut info = super::bili_assets::parse(http, &link).await?;
+            info.source = Some(crate::Source::BiliAssets);
+            Ok(info)
+        }
     }
 }
 
@@ -33,9 +38,13 @@ pub async fn parse(http: &Http, url: &str) -> Result<VideoInfo> {
 #[derive(Debug, PartialEq)]
 enum Target {
     /// 视频：BV 号或 av 号，加分 P 序号（从 1 数）
-    Video { id: String, page: u32 },
+    Video {
+        id: String,
+        page: u32,
+    },
     /// 动态（图文 / 实况）：`bilibili.com/opus/<id>`、`t.bilibili.com/<id>`
     Opus(String),
+    Assets(String),
 }
 
 /// 动态 ID：15 位以上的纯数字。
@@ -318,6 +327,9 @@ async fn target_from_url(http: &Http, url: &str) -> Result<Target> {
     }
 
     let parsed = url::Url::parse(url)?;
+    if super::bili_assets::matches(&parsed) {
+        return Ok(Target::Assets(url.to_owned()));
+    }
     // 番剧 / 电影 / 纪录片（bangumi/play/ep… ss…）和付费课程（cheese/play/…）是版权内容：
     // 只限中国大陆、不登录最多 480p、会员集只有试看。不支持，直说，别去请求接口再报
     // 一个"页面结构变了"
@@ -593,6 +605,8 @@ fn dash_formats(play_data: &Value) -> Vec<Format> {
             codec: codec.to_owned(),
             video_url,
             audio_url: best_audio.clone(),
+            fps: util::frame_rate(v, "frameRate"),
+            bitrate: util::u64_at(v, &["bandwidth"]),
         });
     }
     out

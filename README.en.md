@@ -11,7 +11,7 @@ and available quality options.
 [![npm](https://img.shields.io/npm/v/alcedo-cli.svg)](https://www.npmjs.com/package/alcedo-cli)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
-[![Platforms](https://img.shields.io/badge/platforms-36-green.svg)](#supported-platforms)
+[![Platforms](https://img.shields.io/badge/platforms-59-green.svg)](#supported-platforms)
 
 **English** · [简体中文](README.md)
 
@@ -52,7 +52,7 @@ $ alcedo https://www.youtube.com/watch?v=dQw4w9WgXcQ
 
 | Feature | Details |
 | --- | --- |
-| 36 platforms | Supports the Chinese and international sites listed below |
+| 59 sources | Supports the Chinese and international sites listed below |
 | Native Rust | Built-in extraction paths do not require Python, Node or a headless browser |
 | Consistent output | Shared data structures for media URLs, galleries, Live Photos and author information |
 | Multiple qualities | Returns available formats, including 4K, AV1, H.265 and audio-only where provided; identifies separate audio and video tracks |
@@ -82,6 +82,12 @@ Pinterest · Dailymotion
 
 </td></tr>
 </table>
+
+Music artwork sources include Apple Music, QQ Music, NetEase Cloud Music and Huawei Music. Sticker and emote sources include Telegram, Signal, Discord, LINE, 7TV, BetterTTV, FrankerFaceZ and Noto Emoji. Game and community artwork sources include Steam, MiYouShe, HoYoPlay, the Wuthering Waves launcher, and Bilibili decorations and digital collections. Other sources include Pixiv, Pixiv Sketch, WeChat articles and Channels, Goofish and direct SVGA, PAG, VAP or Spine ZIP animation files.
+
+Ordered `assets` are downloaded individually. Directories expose `entries` and `next_page_url`, novels expose `documents`, and Ugoira archives include `animation_frames`. Douyin live rooms return player URLs in `streams`. Signal stickers are decrypted in the parsing process. HTTP clients can request signed file URLs with `/parse?media=1`.
+
+This list describes the current source tree. Use `alcedo --list` to check the sources in an installed release. Music links return artwork. WeChat Channels reports when only a cover is publicly available.
 
 Run `alcedo --list` for the full list and supported domains. Available content and
 quality depend on sign-in status, region, network egress and platform changes;

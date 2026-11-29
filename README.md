@@ -10,7 +10,7 @@
 [![npm](https://img.shields.io/npm/v/alcedo-cli.svg)](https://www.npmjs.com/package/alcedo-cli)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
-[![Platforms](https://img.shields.io/badge/platforms-36-green.svg)](#支持的平台)
+[![Platforms](https://img.shields.io/badge/platforms-59-green.svg)](#支持的平台)
 
 [English](README.en.md) · **简体中文**
 
@@ -51,7 +51,7 @@ $ alcedo https://www.youtube.com/watch?v=dQw4w9WgXcQ
 
 | 特性 | 说明 |
 | --- | --- |
-| 36 个平台 | 支持下列国内与海外站点 |
+| 59 个来源 | 支持下列国内与海外站点 |
 | 原生 Rust | 内置解析路径不依赖 Python、Node 或无头浏览器 |
 | 统一输出 | 视频地址、图集、实况照片和作者信息使用统一数据结构 |
 | 多清晰度 | 返回平台可用的档位，包括部分内容的 4K、AV1、H.265 和纯音频；标明分离的音视频轨 |
@@ -81,6 +81,12 @@ Pinterest · Dailymotion
 
 </td></tr>
 </table>
+
+音乐封面支持 Apple Music、QQ 音乐、网易云音乐和华为音乐。贴纸和表情支持 Telegram、Signal、Discord、LINE、7TV、BetterTTV、FrankerFaceZ 和 Noto Emoji。游戏和社区素材支持 Steam、米游社、HoYoPlay、鸣潮启动器、B 站装扮与数字藏品。其余来源包括 Pixiv、Pixiv Sketch、微信公众号、微信视频号、闲鱼以及 SVGA、PAG、VAP、Spine ZIP 动画文件。
+
+`assets` 按原顺序列出同一作品的独立素材，`alcedo download` 会逐项保存。目录通过 `entries` 和 `next_page_url` 返回，小说正文在 `documents`，Ugoira 帧包附带 `animation_frames` 时序。抖音直播间在 `streams` 中提供播放器地址。Signal 贴纸包在解析进程内解密，HTTP 客户端可用 `/parse?media=1` 获取可读的签名地址。
+
+本节描述仓库当前版本。安装已发布的二进制前可用 `alcedo --list` 核对版本中的来源。音乐作品返回封面，视频号在官方只给封面时会附带说明。
 
 `alcedo --list` 打印完整清单和每个平台支持的域名。可用内容和清晰度受登录状态、
 地区、网络出口及平台接口变化影响，详见[使用限制](#使用限制)。

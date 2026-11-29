@@ -492,6 +492,8 @@ pub struct Http {
     user_agent: &'static str,
     source: Option<Source>,
     relay: Option<Arc<relay::Relay>>,
+    #[cfg(test)]
+    fixtures: Option<Arc<std::collections::HashMap<String, Vec<u8>>>>,
 }
 
 impl Http {
@@ -510,7 +512,19 @@ impl Http {
             user_agent: ua::pick(ua::Platform::Ios),
             source,
             relay,
+            #[cfg(test)]
+            fixtures: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_responses(
+        source: Source,
+        rows: impl IntoIterator<Item = (String, Vec<u8>)>,
+    ) -> Self {
+        let mut http = Self::new(Arc::new(Config::default()), Some(source)).unwrap();
+        http.fixtures = Some(Arc::new(rows.into_iter().collect()));
+        http
     }
 
     /// 请求是否经国内中转发出。
@@ -563,6 +577,19 @@ impl Http {
 
     /// 发请求。自动跟重定向、逐跳查 SSRF、对网络类错误重试一次。
     pub async fn send(&self, req: Req) -> Result<Resp> {
+        #[cfg(test)]
+        if let Some(responses) = &self.fixtures {
+            let body = responses
+                .get(&req.url)
+                .ok_or_else(|| Error::parse("未声明的测试请求"))?
+                .clone();
+            return Ok(Resp {
+                status: StatusCode::OK,
+                url: req.url,
+                headers: HeaderMap::new(),
+                body,
+            });
+        }
         let mut attempt = 0;
         loop {
             match self.send_hedged(&req).await {

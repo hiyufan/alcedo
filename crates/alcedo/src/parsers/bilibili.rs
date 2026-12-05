@@ -191,32 +191,74 @@ async fn parse_part(http: &Http, bvid: &str, page: u32) -> Result<VideoInfo> {
         id_param(bvid, "aid")
     );
     let (view, early) = tokio::join!(api_get(&http, &view_url, cookie), async {
-        let cid = page_cid(&http, bvid, page, cookie).await?;
-        Some(play_urls(&http, bvid, cid, cookie).await)
+        let meta = page_part(&http, bvid, page, cookie).await?;
+        let urls = play_urls(&http, bvid, meta.cid, cookie).await;
+        Some((meta, urls))
     });
-    let view = view?;
 
-    let code = util::i64_at(&view, &["code"]);
-    if code != 0 {
-        let msg = util::str_at(&view, &["message"]);
-        return Err(match code {
-            -404 | 62002 | 62004 => Error::deleted(msg),
-            -403 => Error::restricted(msg),
-            _ => Error::restricted(format!("B 站返回 code={code} {msg}")),
-        });
-    }
-
-    let data = util::get(&view, &["data"]).ok_or_else(|| Error::parse("view 接口没有 data"))?;
-    let pages = util::arr_at(data, &["pages"]);
-    let part = pick_part(pages, page)?;
+    // view 接口被风控（412）或失败时，不让作品信息接口单点失败拖垮整条解析：
+    // pagelist + playurl 已经成功就降级用分 P 元数据先出结果，标题/作者走兜底。
+    let degraded: bool;
+    let data: Value;
+    let pages: Vec<Value>;
+    let part: Value;
     let (play, legacy) = match early {
-        Some(urls) => urls,
-        // pagelist 没拿到（老 av 号之类），退回用 view 里的 cid 再要一次
+        Some((meta, urls)) => {
+            let (play, legacy) = urls;
+            match view {
+                Ok(v) => {
+                    let code = util::i64_at(&v, &["code"]);
+                    if code != 0 {
+                        let msg = util::str_at(&v, &["message"]);
+                        return Err(match code {
+                            -404 | 62002 | 62004 => Error::deleted(msg),
+                            -403 => Error::restricted(msg),
+                            _ => Error::restricted(format!("B 站返回 code={code} {msg}")),
+                        });
+                    }
+                    let d = util::get(&v, &["data"])
+                        .ok_or_else(|| Error::parse("view 接口没有 data"))?;
+                    let pg = util::arr_at(d, &["pages"]).to_vec();
+                    let pt = pick_part(&pg, page)?.clone();
+                    degraded = false;
+                    data = d.clone();
+                    pages = pg;
+                    part = pt;
+                    (play, legacy)
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "B 站 view 接口失败，降级用 pagelist 分 P 信息");
+                    degraded = true;
+                    data = Value::Null;
+                    pages = Vec::new();
+                    part = meta.part;
+                    (play, legacy)
+                }
+            }
+        }
         None => {
-            let cid = util::u64_at(part, &["cid"]);
+            // pagelist 没拿到（老 av 号之类），退回用 view 里的 cid 再要一次
+            let v = view?;
+            let code = util::i64_at(&v, &["code"]);
+            if code != 0 {
+                let msg = util::str_at(&v, &["message"]);
+                return Err(match code {
+                    -404 | 62002 | 62004 => Error::deleted(msg),
+                    -403 => Error::restricted(msg),
+                    _ => Error::restricted(format!("B 站返回 code={code} {msg}")),
+                });
+            }
+            let d = util::get(&v, &["data"]).ok_or_else(|| Error::parse("view 接口没有 data"))?;
+            let pg = util::arr_at(d, &["pages"]).to_vec();
+            let pt = pick_part(&pg, page)?.clone();
+            let cid = util::u64_at(&pt, &["cid"]);
             if cid == 0 {
                 return Err(Error::parse("view 接口没有返回 cid"));
             }
+            degraded = false;
+            data = d.clone();
+            pages = pg;
+            part = pt;
             play_urls(&http, bvid, cid, cookie).await
         }
     };
@@ -231,18 +273,28 @@ async fn parse_part(http: &Http, bvid: &str, page: u32) -> Result<VideoInfo> {
     }
     let play_data = util::get(&play, &["data"]).ok_or_else(|| Error::parse("playurl 没有 data"))?;
 
+    let title = if degraded {
+        degraded_title(&part, page)
+    } else {
+        part_title(&util::str_at(&data, &["title"]), pages.len(), page, &part)
+    };
+    let author = if degraded {
+        Author::default()
+    } else {
+        Author::new(
+            util::id_at(&data, &["owner", "mid"]),
+            util::str_at(&data, &["owner", "name"]),
+            util::str_at(&data, &["owner", "face"]),
+        )
+    };
     let mut info = VideoInfo {
-        title: part_title(&util::str_at(data, &["title"]), pages.len(), page, part),
-        cover_url: util::str_at(data, &["pic"]),
+        title,
+        cover_url: util::str_at(&data, &["pic"]),
         // 多 P 视频 view 里的 duration 是所有分 P 加起来的，按它估体积能差几十倍
-        duration: Some(util::num_at(part, &["duration"]))
+        duration: Some(util::num_at(&part, &["duration"]))
             .filter(|&d| d > 0.0)
-            .unwrap_or_else(|| util::num_at(data, &["duration"])),
-        author: Author::new(
-            util::id_at(data, &["owner", "mid"]),
-            util::str_at(data, &["owner", "name"]),
-            util::str_at(data, &["owner", "face"]),
-        ),
+            .unwrap_or_else(|| util::num_at(&data, &["duration"])),
+        author,
         ..Default::default()
     };
 
@@ -273,7 +325,7 @@ async fn parse_part(http: &Http, bvid: &str, page: u32) -> Result<VideoInfo> {
 
     if page > 1 {
         // 上层要回源时得知道是哪一 P
-        let id = Some(util::str_at(data, &["bvid"]))
+        let id = Some(util::str_at(&data, &["bvid"]))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| bvid.to_owned());
         info.page_url = format!("https://www.bilibili.com/video/{id}?p={page}");
@@ -304,6 +356,16 @@ fn part_title(title: &str, total: usize, page: u32, part: &Value) -> String {
         format!("{title} P{page} {name}")
     } else {
         title.to_owned()
+    }
+}
+
+/// view 被风控降级时的兜底标题：保留 P 序号和分 P 名，保证各 P 标题能区分开。
+fn degraded_title(part: &Value, page: u32) -> String {
+    let name = util::str_at(part, &["part"]);
+    if name.is_empty() {
+        format!("P{page}")
+    } else {
+        format!("P{page} {name}")
     }
 }
 
@@ -433,15 +495,31 @@ fn id_param(id: &str, aid_key: &str) -> String {
     }
 }
 
-/// 第 `page` P 的 cid。拿不到（含超出范围）返回 `None`，由调用方按 view 里的分 P 列表处理。
-async fn page_cid(http: &Http, bvid: &str, page: u32, cookie: Option<&str>) -> Option<u64> {
+/// 选中分 P 的元数据：cid + 整条分 P JSON。
+///
+/// view 接口被风控（412）时，降级出结果靠的就是这份 pagelist 元数据（分 P 名、时长）。
+struct PartMeta {
+    cid: u64,
+    part: Value,
+}
+
+/// 第 `page` P 的分 P 元数据。拿不到（含超出范围）返回 `None`，由调用方按 view 里的分 P 列表处理。
+async fn page_part(http: &Http, bvid: &str, page: u32, cookie: Option<&str>) -> Option<PartMeta> {
     let url = format!(
         "https://api.bilibili.com/x/player/pagelist?{}",
         id_param(bvid, "aid")
     );
     let json = api_get(http, &url, cookie).await.ok()?;
     let idx = page.checked_sub(1)?.to_string();
-    Some(util::u64_at(&json, &["data", idx.as_str(), "cid"])).filter(|&c| c != 0)
+    let part = util::get(&json, &["data", idx.as_str()])?;
+    let cid = util::u64_at(part, &["cid"]);
+    if cid == 0 {
+        return None;
+    }
+    Some(PartMeta {
+        cid,
+        part: part.clone(),
+    })
 }
 
 /// 两份播放地址：DASH 分轨（fnval=4048 要 DASH，fourk=1 放开 4K）和合一流。
@@ -766,6 +844,14 @@ mod tests {
         assert_eq!(parse("https://www.bilibili.com/opus/123"), None);
         assert_eq!(parse("https://www.bilibili.com/video/BV1xx411c7mD"), None);
         assert_eq!(parse("https://t.bilibili.com/"), None);
+    }
+
+    #[test]
+    fn degraded_title_keeps_part_number_and_name() {
+        let with_name = json!({"part": "01-1.0 引言"});
+        assert_eq!(degraded_title(&with_name, 13), "P13 01-1.0 引言");
+        let empty_name = json!({"part": ""});
+        assert_eq!(degraded_title(&empty_name, 1), "P1");
     }
 
     #[test]

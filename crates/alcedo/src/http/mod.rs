@@ -797,6 +797,7 @@ async fn read_capped(
 ) -> Result<Vec<u8>> {
     use futures_util::StreamExt;
 
+    let status = resp.status();
     let limit = head_bytes.map_or(max, |n| n.min(max));
     // 只是 Vec 的预分配提示，取不到或超了都不影响正确性
     let hint = resp.content_length().map_or(16 * 1024, |n| {
@@ -805,7 +806,19 @@ async fn read_capped(
     let mut out = Vec::with_capacity(hint);
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                // 风控状态码（412/403/429）在正文流读取阶段就断开时，响应状态码优先于
+                // reqwest 的 Decode/Body 归类；否则 `From<reqwest::Error>` 会把它们一律
+                // 映射成 Parse，误报成"平台页面改版"（B 站 view 接口 412 风控）。
+                return Err(if !status.is_success() {
+                    from_status(status.as_u16())
+                } else {
+                    e.into()
+                });
+            }
+        };
         if out.len() + chunk.len() > limit {
             if head_bytes.is_some() {
                 // 主动截断：补到刚好 limit 就收手，剩下的连接直接丢掉

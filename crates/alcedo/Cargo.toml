@@ -46,7 +46,7 @@ hkdf = "0.12"
 sha2 = "0.10"
 hmac = "0.12"
 prost = "0.13"
-num-bigint = "0.4"
+num-bigint = "0.5"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

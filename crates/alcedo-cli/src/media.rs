@@ -5,6 +5,7 @@
 //! 超时、不设总超时（下载 1GB 的视频不该被"总时长"掐死），也不跟跳转：
 //! 302 原样交回调用方，浏览器自己会跟，我们也不为一个不认识的目标站掏 DNS。
 
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -120,6 +121,33 @@ impl Progress {
     pub(crate) fn finish(&self) {
         if self.tty && self.shown > 0 {
             eprint!("\r\x1b[2K");
+        }
+    }
+}
+
+/// 离开作用域就删的文件。下载失败、合并失败、任务被取消走的都是同一条清理路径；
+/// 成品用 [`TempFile::keep`] 留下。
+#[derive(Debug)]
+pub(crate) struct TempFile(Option<PathBuf>);
+
+impl TempFile {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or(Path::new(""))
+    }
+
+    pub(crate) fn keep(mut self) -> PathBuf {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

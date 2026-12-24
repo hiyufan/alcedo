@@ -20,6 +20,22 @@ pub(crate) struct Options {
     list: bool,
 }
 
+impl Options {
+    /// 给 MCP 用：`format` 为 `best` / `audio` 或 `--format` 认的档位名、编号。
+    pub(crate) fn for_tool(dir: String, format: Option<String>) -> Self {
+        let best = format.as_deref() == Some("best");
+        let music = format.as_deref() == Some("audio");
+        Self {
+            input: String::new(),
+            dir,
+            format: format.filter(|_| !best && !music),
+            best,
+            music,
+            list: false,
+        }
+    }
+}
+
 pub(crate) fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         input: String::new(),
@@ -66,35 +82,48 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Options, String> {
 
 pub(crate) async fn run(opts: Options) -> Result<(), String> {
     let client = alcedo::Client::new().map_err(|e| format!("初始化失败: {e}"))?;
-    let info = client.parse(&opts.input).await.map_err(|e| e.to_string())?;
+    let info = client
+        .parse(&opts.input)
+        .await
+        .map_err(|e| format!("解析失败 [{}] {e}", e.reason))?;
+    save(&client, &info, &opts).await.map(|_| ())
+}
+
+/// 把已经解析好的结果存到本地，返回写下的文件。
+pub(crate) async fn save(
+    client: &alcedo::Client,
+    info: &VideoInfo,
+    opts: &Options,
+) -> Result<Vec<PathBuf>, String> {
     let src = info.source.map_or("?", Source::display_name);
     let title = if info.title.is_empty() {
         "(无标题)"
     } else {
         info.title.as_str()
     };
-    println!("{src} · {title}");
+    say!("{src} · {title}");
 
     if !info.streams.is_empty() {
         return Err("这是直播间；请用解析命令查看播放器地址".into());
     }
     if info.is_directory || !info.entries.is_empty() {
         for entry in &info.entries {
-            println!("{}  {}", entry.title, entry.url);
+            say!("{}  {}", entry.title, entry.url);
         }
         if !info.next_page_url.is_empty() {
-            println!("下一页: {}", info.next_page_url);
+            say!("下一页: {}", info.next_page_url);
         }
         if info.documents.is_empty() && info.assets.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
     }
     if opts.list {
-        print_formats(&info);
-        return Ok(());
+        print_formats(info);
+        return Ok(Vec::new());
     }
     std::fs::create_dir_all(&opts.dir).map_err(|e| format!("建目录 {} 失败: {e}", opts.dir))?;
 
+    let mut files = Vec::new();
     if !info.documents.is_empty() {
         for document in &info.documents {
             let path = unique_path(
@@ -104,41 +133,46 @@ pub(crate) async fn run(opts: Options) -> Result<(), String> {
             );
             std::fs::write(&path, document.text.as_bytes())
                 .map_err(|e| format!("写入 {}: {e}", path.display()))?;
-            println!("{}", path.display());
+            say!("{}", path.display());
+            files.push(path);
         }
         if info.assets.is_empty() {
-            return Ok(());
+            return Ok(files);
         }
     }
-    if opts.music {
-        return download_music(&info, &opts.dir).await;
-    }
-    if !info.assets.is_empty() && opts.format.is_none() && (!opts.best || info.formats.is_empty()) {
-        return download_assets(&client, &info, &opts.dir).await;
-    }
-    if info.is_gallery() {
-        return download_gallery(&info, &opts.dir).await;
-    }
-    download_video(&info, &opts).await
+    let media = if opts.music {
+        vec![download_music(info, &opts.dir).await?]
+    } else if !info.assets.is_empty()
+        && opts.format.is_none()
+        && (!opts.best || info.formats.is_empty())
+    {
+        download_assets(client, info, &opts.dir).await?
+    } else if info.is_gallery() {
+        download_gallery(info, &opts.dir).await?
+    } else {
+        vec![download_video(info, opts).await?]
+    };
+    files.extend(media);
+    Ok(files)
 }
 
 fn print_formats(info: &VideoInfo) {
     for (i, asset) in info.assets.iter().enumerate() {
-        println!("素材 {}: {:?} {}", i + 1, asset.kind, asset.url);
+        say!("素材 {}: {:?} {}", i + 1, asset.kind, asset.url);
     }
     if hls::looks_like_hls(&info.video_url) {
-        println!(
+        say!(
             "默认档: HLS，下载时拼接分片（{}p 以内，不带 --format / --best 时就下它）",
             hls::DEFAULT_MAX_HEIGHT
         );
     } else if !info.video_url.is_empty() {
-        println!("默认档: 可直接下载（不带 --format / --best 时就下它）");
+        say!("默认档: 可直接下载（不带 --format / --best 时就下它）");
     }
     if info.formats.is_empty() {
-        println!("没有列出更多清晰度档位");
+        say!("没有列出更多清晰度档位");
         return;
     }
-    println!("清晰度档位:");
+    say!("清晰度档位:");
     for (index, f) in info.formats.iter().enumerate() {
         // 只是显示成 MB，精度损失无所谓
         #[allow(clippy::cast_precision_loss)]
@@ -162,7 +196,7 @@ fn print_formats(info: &VideoInfo) {
         } else {
             String::new()
         };
-        println!("  #{}  {}{rate}{bitrate}{size}{merge}", index + 1, f.label);
+        say!("  #{}  {}{rate}{bitrate}{size}{merge}", index + 1, f.label);
     }
 }
 
@@ -260,10 +294,10 @@ fn stem_of(info: &VideoInfo) -> String {
     }
 }
 
-async fn download_video(info: &VideoInfo, opts: &Options) -> Result<(), String> {
+async fn download_video(info: &VideoInfo, opts: &Options) -> Result<PathBuf, String> {
     match pick(info, opts)? {
         Pick::Direct { url, label } if hls::looks_like_hls(&url) => {
-            println!("下载 {label}（HLS）");
+            say!("下载 {label}（HLS）");
             hls::download(
                 &url,
                 &headers_for(info, &url),
@@ -272,10 +306,9 @@ async fn download_video(info: &VideoInfo, opts: &Options) -> Result<(), String> 
                 hls::DEFAULT_MAX_HEIGHT,
             )
             .await
-            .map(|_| ())
         }
         Pick::Direct { url, label } => {
-            println!("下载 {label}");
+            say!("下载 {label}");
             fetch_to_file(
                 &url,
                 headers_for(info, &url),
@@ -286,7 +319,6 @@ async fn download_video(info: &VideoInfo, opts: &Options) -> Result<(), String> 
                 true,
             )
             .await
-            .map(|_| ())
         }
         Pick::Merge {
             video,
@@ -297,7 +329,7 @@ async fn download_video(info: &VideoInfo, opts: &Options) -> Result<(), String> 
     }
 }
 
-async fn download_music(info: &VideoInfo, dir: &str) -> Result<(), String> {
+async fn download_music(info: &VideoInfo, dir: &str) -> Result<PathBuf, String> {
     if info.music_url.is_empty() {
         return Err("这个链接没有单独的背景音乐地址".into());
     }
@@ -312,23 +344,24 @@ async fn download_music(info: &VideoInfo, dir: &str) -> Result<(), String> {
         true,
     )
     .await
-    .map(|_| ())
 }
 
 async fn download_assets(
     client: &alcedo::Client,
     info: &VideoInfo,
     dir: &str,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     let folder = Path::new(dir).join(media::safe_filename(&info.title, "media"));
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("建目录 {} 失败: {e}", folder.display()))?;
+    let mut files = Vec::new();
     if !info.animation_frames.is_empty() {
         let path = unique_path(&folder, "frames", "json");
         let data = serde_json::to_vec_pretty(&info.animation_frames).map_err(|e| e.to_string())?;
         tokio::fs::write(&path, data)
             .await
             .map_err(|e| format!("写入 {}: {e}", path.display()))?;
+        files.push(path);
     }
     for (index, asset) in info.assets.iter().enumerate() {
         let stem = format!("{:02}", index + 1);
@@ -341,10 +374,11 @@ async fn download_assets(
             tokio::fs::write(&path, data)
                 .await
                 .map_err(|e| format!("写入 {}: {e}", path.display()))?;
+            files.push(path);
             continue;
         }
         if asset.kind == alcedo::AssetKind::Video && hls::looks_like_hls(&asset.url) {
-            hls::download(
+            let file = hls::download(
                 &asset.url,
                 &headers_for(info, &asset.url),
                 &folder,
@@ -352,6 +386,7 @@ async fn download_assets(
                 u32::MAX,
             )
             .await?;
+            files.push(file);
             continue;
         }
         let ext = match asset.kind {
@@ -359,7 +394,7 @@ async fn download_assets(
             alcedo::AssetKind::Video => "mp4",
             alcedo::AssetKind::Animation | alcedo::AssetKind::File => "bin",
         };
-        fetch_to_file(
+        let file = fetch_to_file(
             &asset.url,
             headers_for(info, &asset.url),
             &folder,
@@ -369,21 +404,23 @@ async fn download_assets(
             true,
         )
         .await?;
+        files.push(file);
     }
-    Ok(())
+    Ok(files)
 }
 
-async fn download_gallery(info: &VideoInfo, dir: &str) -> Result<(), String> {
+async fn download_gallery(info: &VideoInfo, dir: &str) -> Result<Vec<PathBuf>, String> {
     let folder = Path::new(dir).join(media::safe_filename(&info.title, "gallery"));
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("建目录 {} 失败: {e}", folder.display()))?;
+    let mut files = Vec::new();
     let n = info.images.len();
-    println!("图集 {n} 张 → {}", folder.display());
+    say!("图集 {n} 张 → {}", folder.display());
     for (i, img) in info.images.iter().enumerate() {
         // 序号命名的另一层用意：实况图成对落盘（01.jpg + 01.mov）
         let stem = format!("{:02}", i + 1);
         let what = format!("图片 {}/{}", i + 1, n);
-        fetch_to_file(
+        let file = fetch_to_file(
             &img.url,
             headers_for(info, &img.url),
             &folder,
@@ -393,8 +430,9 @@ async fn download_gallery(info: &VideoInfo, dir: &str) -> Result<(), String> {
             true,
         )
         .await?;
+        files.push(file);
         if !img.live_photo_url.is_empty() {
-            fetch_to_file(
+            let file = fetch_to_file(
                 &img.live_photo_url,
                 headers_for(info, &img.live_photo_url),
                 &folder,
@@ -404,9 +442,10 @@ async fn download_gallery(info: &VideoInfo, dir: &str) -> Result<(), String> {
                 true,
             )
             .await?;
+            files.push(file);
         }
     }
-    Ok(())
+    Ok(files)
 }
 
 async fn merge_download(
@@ -416,7 +455,7 @@ async fn merge_download(
     label: &str,
     height: u32,
     opts: &Options,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let dir = Path::new(&opts.dir);
     // 先确认 ffmpeg 在不在，别两条轨都下完了才发现没法合
     if !media::has_ffmpeg().await {
@@ -426,38 +465,41 @@ async fn merge_download(
         ));
     }
 
-    println!("下载 {label}（视频轨 + 音频轨，ffmpeg 合并）");
+    say!("下载 {label}（视频轨 + 音频轨，ffmpeg 合并）");
     let (video, audio) = match fetch_tracks(info, video_url, audio_url, dir).await {
         Ok(tracks) => tracks,
         // 分轨被拒时同一出口的 HLS 常常还能下（见 hls 模块说明）：结果里有就退过去
         Err(e) if hls::looks_like_hls(&info.video_url) => {
             eprintln!("分轨下载失败（{e}），改用同清晰度的 HLS");
             let url = &info.video_url;
-            return hls::download(url, &headers_for(info, url), dir, &stem_of(info), height)
-                .await
-                .map(|_| ());
+            return hls::download(url, &headers_for(info, url), dir, &stem_of(info), height).await;
         }
         Err(e) => return Err(e),
     };
 
-    let out = unique_path(dir, &media::safe_filename(&stem_of(info), "media"), "mp4");
+    let out = media::TempFile::new(unique_path(
+        dir,
+        &media::safe_filename(&stem_of(info), "media"),
+        "mp4",
+    ));
     let status = tokio::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y"])
         .arg("-i")
-        .arg(&video)
+        .arg(video.path())
         .arg("-i")
-        .arg(&audio)
+        .arg(audio.path())
         .args(["-c", "copy", "-movflags", "+faststart"])
-        .arg(&out)
+        .arg(out.path())
+        // MCP 模式下 stdin / stdout 是协议通道，子进程一个字节都不能碰
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
         .status()
         .await;
-    // 不管成败，临时轨都清掉
-    let _ = tokio::fs::remove_file(&video).await;
-    let _ = tokio::fs::remove_file(&audio).await;
     match status {
         Ok(s) if s.success() => {
-            println!("合并完成 → {}", out.display());
-            Ok(())
+            say!("合并完成 → {}", out.path().display());
+            Ok(out.keep())
         }
         Ok(s) => Err(format!("ffmpeg 合并失败（退出码 {:?}）", s.code())),
         Err(e) => Err(format!("起 ffmpeg 失败: {e}")),
@@ -481,6 +523,8 @@ async fn fetch_to_file(
         .map_err(|e| format!("{what}下载失败: {e}"))?;
     let ext = media::pick_ext(content_type.as_deref(), url, fallback_ext);
     let path = unique_path(dir, &media::safe_filename(stem, "media"), &ext);
+    // 写到一半失败或被取消时删掉半截文件
+    let partial = media::TempFile::new(path.clone());
     let mut file = tokio::fs::File::create(&path)
         .await
         .map_err(|e| format!("写文件 {} 失败: {e}", path.display()))?;
@@ -500,12 +544,12 @@ async fn fetch_to_file(
     file.flush().await.map_err(|e| format!("写文件失败: {e}"))?;
     progress.finish();
     if keep {
-        println!("{what} → {}（{:.1} MB）", path.display(), got as f64 / 1e6);
+        say!("{what} → {}（{:.1} MB）", path.display(), got as f64 / 1e6);
     } else {
         // 临时轨合并完就删，路径对用户没用
-        println!("{what} {:.1} MB", got as f64 / 1e6);
+        say!("{what} {:.1} MB", got as f64 / 1e6);
     }
-    Ok(path)
+    Ok(partial.keep())
 }
 
 /// 临时轨的文件名。不能用"标题 + [视频轨]"：文件名掐到 60 个字符，标题一长后缀就被掐掉，
@@ -514,13 +558,13 @@ fn track_stem(kind: &str) -> String {
     format!("alcedo-{}-{kind}", std::process::id())
 }
 
-/// 分别下视频轨和音频轨。任何一条失败都不留半截文件。
+/// 分别下视频轨和音频轨。返回的临时文件离开作用域就删，失败或取消都不留半截文件。
 async fn fetch_tracks(
     info: &VideoInfo,
     video_url: &str,
     audio_url: &str,
     dir: &Path,
-) -> Result<(PathBuf, PathBuf), String> {
+) -> Result<(media::TempFile, media::TempFile), String> {
     let video = fetch_to_file(
         video_url,
         headers_for(info, video_url),
@@ -530,8 +574,9 @@ async fn fetch_tracks(
         "视频轨",
         false,
     )
-    .await?;
-    match fetch_to_file(
+    .await
+    .map(media::TempFile::new)?;
+    let audio = fetch_to_file(
         audio_url,
         headers_for(info, audio_url),
         dir,
@@ -541,13 +586,8 @@ async fn fetch_tracks(
         false,
     )
     .await
-    {
-        Ok(audio) => Ok((video, audio)),
-        Err(e) => {
-            let _ = tokio::fs::remove_file(&video).await;
-            Err(e)
-        }
-    }
+    .map(media::TempFile::new)?;
+    Ok((video, audio))
 }
 
 /// 打开直链：(Content-Type, 总大小, 内容流)。googlevideo 按段拉（整段请求会被限速，

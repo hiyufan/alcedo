@@ -57,6 +57,7 @@ $ alcedo https://www.youtube.com/watch?v=dQw4w9WgXcQ
 | Consistent output | Shared data structures for media URLs, galleries, Live Photos and author information |
 | Multiple qualities | Returns available formats, including 4K, AV1, H.265 and audio-only where provided; identifies separate audio and video tracks |
 | Structured errors | Distinguishes unavailable content, sign-in requirements, rate limits and network failures |
+| AI agents | Includes an [MCP server and a skill](#for-ai-agents) for Claude Code, Codex and Cursor |
 | Request controls | Reuses HTTP connections, limits requests per platform and enables private-address checks by default |
 
 ## Supported platforms
@@ -149,6 +150,53 @@ When the default format is an HLS playlist (common on YouTube), segments are fet
 concurrently and joined into an mp4, up to 1080p. If a separate-track download fails and
 the result has an HLS playlist, it switches to HLS at the same height. Merging audio and
 video needs ffmpeg on PATH.
+
+### For AI agents
+
+`alcedo mcp` is an [MCP](https://modelcontextprotocol.io) server that runs on your machine over stdio.
+Paste a share link into your agent and ask it to save the original images. Available from 0.6.0.
+
+Claude Code:
+
+```bash
+claude mcp add alcedo -- npx -y alcedo-cli mcp
+```
+
+Codex:
+
+```bash
+codex mcp add alcedo -- npx -y alcedo-cli mcp
+```
+
+Cursor, Claude Desktop and other clients configured with JSON:
+
+```json
+{
+  "mcpServers": {
+    "alcedo": {
+      "command": "npx",
+      "args": ["-y", "alcedo-cli", "mcp", "--dir", "/Users/me/Downloads"]
+    }
+  }
+}
+```
+
+| Tool | Purpose |
+| --- | --- |
+| `parse_share_link` | Shows the title, author, cover, image and Live Photo counts and available formats without downloading |
+| `download_media` | Saves files locally and returns their paths; can select a format or audio only |
+| `list_platforms` | Lists supported platforms and domains |
+
+- Files are only written inside the `--dir` directory, which defaults to the working directory the client starts the server in.
+- Results omit direct media URLs by default so that signed URLs do not fill the context. The agent can pass `include_urls` when they are needed.
+- Supports MCP `2026-07-28` as well as earlier versions that use the `initialize` handshake.
+- Set [environment variables](#configuration) in the client's `env`; they are the same as for the command line.
+
+To skip MCP, install only the [skill](skills/alcedo/SKILL.md) and the agent will call the command line directly:
+
+```bash
+npx skills add hiyufan/alcedo
+```
 
 ### Long-running server
 

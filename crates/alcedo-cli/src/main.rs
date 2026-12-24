@@ -6,6 +6,7 @@
 //! alcedo download <链接>           # 下载到本地（视频 / 图集 / 音乐）
 //! alcedo --list                    # 支持的平台
 //! alcedo serve                     # 常驻 HTTP 服务（见 serve 模块）
+//! alcedo mcp                       # MCP 服务器，stdio（见 mcp 模块）
 //! ```
 //!
 //! 没有引 clap：参数就这几个，手写解析省掉一个中等体量的依赖和它的编译时间。
@@ -14,8 +15,23 @@ use std::process::ExitCode;
 
 use alcedo::{Client, Source, VideoInfo};
 
+/// 下载进度该写到 stderr 吗。`alcedo mcp` 的 stdout 是协议通道，只能有 JSON-RPC 消息。
+static SAY_TO_STDERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 平时等于 `println!`，MCP 模式下改写 stderr。
+macro_rules! say {
+    ($($arg:tt)*) => {
+        if $crate::SAY_TO_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            eprintln!($($arg)*);
+        } else {
+            println!($($arg)*);
+        }
+    };
+}
+
 mod download;
 mod hls;
+mod mcp;
 mod media;
 mod ranged;
 mod serve;
@@ -65,6 +81,16 @@ fn is_closed_pipe(message: &str) -> bool {
             || message.contains("os error 109"))
 }
 
+fn exit_code(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("serve") {
@@ -72,17 +98,18 @@ async fn run() -> ExitCode {
             print_help();
             return ExitCode::SUCCESS;
         }
-        let result = match serve::Options::from_args(&args[1..]) {
+        return exit_code(match serve::Options::from_args(&args[1..]) {
             Ok(opts) => serve::run(opts).await,
             Err(e) => Err(e),
-        };
-        return match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::FAILURE
-            }
-        };
+        });
+    }
+    if args.first().map(String::as_str) == Some("mcp") {
+        if args.iter().any(|a| a == "-h" || a == "--help") {
+            print_help();
+            return ExitCode::SUCCESS;
+        }
+        SAY_TO_STDERR.store(true, std::sync::atomic::Ordering::Relaxed);
+        return exit_code(mcp::run(&args[1..]).await);
     }
     if args.first().map(String::as_str) == Some("download") {
         let rest = &args[1..];
@@ -90,19 +117,10 @@ async fn run() -> ExitCode {
             print_download_help();
             return ExitCode::SUCCESS;
         }
-        return match download::parse_args(rest) {
-            Ok(o) => match download::run(o).await {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("{e}");
-                    ExitCode::FAILURE
-                }
-            },
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::FAILURE
-            }
-        };
+        return exit_code(match download::parse_args(rest) {
+            Ok(o) => download::run(o).await,
+            Err(e) => Err(e),
+        });
     }
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         print_help();
@@ -275,6 +293,8 @@ fn print_help() {
                               GET /media?<签名地址>  浏览器能直接播的媒体代理
                               配了 ALCEDO_RELAY_CN 时自动每 60 秒给中继发
                               保温探针（边缘函数直接 400, 不对平台产生请求）
+  alcedo mcp [--dir 目录]     MCP 服务器 (stdio), 给 Claude Code、Codex、Cursor 等 Agent 用
+                              文件只会存到 --dir 里面, 默认当前目录
 
 环境变量:
   ALCEDO_PROXY                所有平台的代理, 如 http://127.0.0.1:7890

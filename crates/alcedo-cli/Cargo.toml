@@ -17,7 +17,7 @@ doc = false
 
 [dependencies]
 alcedo = { path = "../alcedo" }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "process", "fs", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "process", "fs", "io-util", "io-std"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 url = { workspace = true }

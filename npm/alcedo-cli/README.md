@@ -19,6 +19,12 @@ alcedo --json "https://..."                # JSON
 alcedo --list                              # 支持的平台 / supported platforms
 ```
 
+接入 AI Agent（MCP）/ Use from an AI agent (MCP):
+
+```bash
+claude mcp add alcedo -- npx -y alcedo-cli mcp
+```
+
 预编译平台 / Prebuilt for: Linux x64/arm64（静态链接 musl / static musl）、
 macOS x64/arm64、Windows x64/arm64。
 

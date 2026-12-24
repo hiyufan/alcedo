@@ -211,46 +211,42 @@ pub(crate) async fn download(
     max_height: u32,
 ) -> Result<PathBuf, String> {
     let playlist = fetch_playlist(url, headers).await?;
-    let tmp = |kind: &str| dir.join(format!(".alcedo-{}-{kind}.part", std::process::id()));
+    // 不管成败还是被取消，临时文件都清掉
+    let tmp = |kind: &str| {
+        media::TempFile::new(dir.join(format!(".alcedo-{}-{kind}.part", std::process::id())))
+    };
     let (video_tmp, audio_tmp) = (tmp("video"), tmp("audio"));
-    let result = async {
-        match playlist {
-            Playlist::Media(m) => {
-                fetch_segments(&m, headers, &video_tmp, "视频").await?;
-                finish(&video_tmp, None, dir, stem).await
+    match playlist {
+        Playlist::Media(m) => {
+            fetch_segments(&m, headers, video_tmp.path(), "视频").await?;
+            finish(video_tmp.path(), None, dir, stem).await
+        }
+        Playlist::Master(master) => {
+            let v = choose(&master.variants, max_height).ok_or("主清单里没有画面")?;
+            say!("HLS：{}p（{}）", v.height, v.codecs);
+            let audio_url = v.audio.as_ref().and_then(|g| master.audio.get(g));
+            // 有单独音轨就要合并，先确认 ffmpeg 在，别下完才发现
+            if audio_url.is_some() && !media::has_ffmpeg().await {
+                return Err(
+                    "这条 HLS 的声音和画面是分开的，合并需要 ffmpeg，但 PATH 里没找到".into(),
+                );
             }
-            Playlist::Master(master) => {
-                let v = choose(&master.variants, max_height).ok_or("主清单里没有画面")?;
-                println!("HLS：{}p（{}）", v.height, v.codecs);
-                let audio_url = v.audio.as_ref().and_then(|g| master.audio.get(g));
-                // 有单独音轨就要合并，先确认 ffmpeg 在，别下完才发现
-                if audio_url.is_some() && !media::has_ffmpeg().await {
-                    return Err(
-                        "这条 HLS 的声音和画面是分开的，合并需要 ffmpeg，但 PATH 里没找到".into(),
-                    );
-                }
-                let Playlist::Media(video) = fetch_playlist(&v.url, headers).await? else {
-                    return Err("画面清单又套了一层主清单".into());
+            let Playlist::Media(video) = fetch_playlist(&v.url, headers).await? else {
+                return Err("画面清单又套了一层主清单".into());
+            };
+            fetch_segments(&video, headers, video_tmp.path(), "视频轨").await?;
+            let audio = if let Some(a) = audio_url {
+                let Playlist::Media(audio) = fetch_playlist(a, headers).await? else {
+                    return Err("音频清单又套了一层主清单".into());
                 };
-                fetch_segments(&video, headers, &video_tmp, "视频轨").await?;
-                let audio = if let Some(a) = audio_url {
-                    let Playlist::Media(audio) = fetch_playlist(a, headers).await? else {
-                        return Err("音频清单又套了一层主清单".into());
-                    };
-                    fetch_segments(&audio, headers, &audio_tmp, "音频轨").await?;
-                    Some(audio_tmp.as_path())
-                } else {
-                    None
-                };
-                finish(&video_tmp, audio, dir, stem).await
-            }
+                fetch_segments(&audio, headers, audio_tmp.path(), "音频轨").await?;
+                Some(audio_tmp.path())
+            } else {
+                None
+            };
+            finish(video_tmp.path(), audio, dir, stem).await
         }
     }
-    .await;
-    // 不管成败，临时文件都清掉
-    let _ = tokio::fs::remove_file(&video_tmp).await;
-    let _ = tokio::fs::remove_file(&audio_tmp).await;
-    result
 }
 
 async fn fetch_playlist(url: &str, headers: &HeaderMap) -> Result<Playlist, String> {
@@ -279,9 +275,10 @@ async fn fetch_segments(
         .map_err(|e| format!("写文件 {} 失败: {e}", path.display()))?;
     let urls: Vec<&String> = m.init.iter().chain(&m.segments).collect();
     let total = urls.len();
-    let mut parts = futures_util::stream::iter(urls)
-        .map(|u| fetch_segment(u, headers))
-        .buffered(CONCURRENCY);
+    // 先把 future 建好再进流（没轮询就不会发请求）：在流里 map 的话，编译器推不出
+    // 闭包对任意生命周期都成立，整个下载就没法放进 tokio::spawn
+    let fetches: Vec<_> = urls.iter().map(|u| fetch_segment(u, headers)).collect();
+    let mut parts = futures_util::stream::iter(fetches).buffered(CONCURRENCY);
     let (mut done, mut bytes) = (0_usize, 0_u64);
     let mut progress = media::Progress::new(what);
     while let Some(part) = parts.next().await {
@@ -295,7 +292,7 @@ async fn fetch_segments(
     }
     file.flush().await.map_err(|e| format!("写文件失败: {e}"))?;
     progress.finish();
-    println!("{what} {total} 段，{:.1} MB", bytes as f64 / 1e6);
+    say!("{what} {total} 段，{:.1} MB", bytes as f64 / 1e6);
     Ok(())
 }
 
@@ -328,10 +325,10 @@ async fn finish(
         tokio::fs::rename(video, &out)
             .await
             .map_err(|e| format!("保存 {} 失败: {e}", out.display()))?;
-        println!("没有 ffmpeg，分片原样保存 → {}", out.display());
+        say!("没有 ffmpeg，分片原样保存 → {}", out.display());
         return Ok(out);
     }
-    let out = crate::download::unique_path(dir, &name, "mp4");
+    let out = media::TempFile::new(crate::download::unique_path(dir, &name, "mp4"));
     let mut cmd = tokio::process::Command::new("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(video);
@@ -342,16 +339,19 @@ async fn finish(
     }
     let status = cmd
         .args(["-c", "copy", "-movflags", "+faststart"])
-        .arg(&out)
+        .arg(out.path())
+        // MCP 模式下 stdin / stdout 是协议通道，子进程一个字节都不能碰
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
         .status()
         .await
         .map_err(|e| format!("起 ffmpeg 失败: {e}"))?;
     if !status.success() {
-        let _ = tokio::fs::remove_file(&out).await;
         return Err(format!("ffmpeg 封装失败（退出码 {:?}）", status.code()));
     }
-    println!("完成 → {}", out.display());
-    Ok(out)
+    say!("完成 → {}", out.path().display());
+    Ok(out.keep())
 }
 
 #[cfg(test)]

@@ -56,6 +56,7 @@ $ alcedo https://www.youtube.com/watch?v=dQw4w9WgXcQ
 | 统一输出 | 视频地址、图集、实况照片和作者信息使用统一数据结构 |
 | 多清晰度 | 返回平台可用的档位，包括部分内容的 4K、AV1、H.265 和纯音频；标明分离的音视频轨 |
 | 结构化错误 | 区分内容不可用、需要登录、限流、网络故障等原因 |
+| 接入 AI Agent | 自带 [MCP 服务器和 skill](#给-ai-agent-用)，Claude Code、Codex、Cursor 可直接调用 |
 | 请求控制 | 复用 HTTP 连接，按平台限流与熔断，默认启用内网地址检查 |
 
 ## 支持的平台
@@ -141,6 +142,53 @@ alcedo download <链接> --music                           # 只要背景音乐
 
 默认档是 HLS 清单时（YouTube 常见）会并发拉分片拼成 mp4，最高 1080p。分轨直链下载失败、
 结果里又有 HLS 时，自动改下同清晰度的 HLS。合并音视频需要 PATH 里有 ffmpeg。
+
+### 给 AI Agent 用
+
+`alcedo mcp` 是在本机运行的 [MCP](https://modelcontextprotocol.io) 服务器（stdio）。装好后把分享链接贴给
+Agent，说"把这篇的原图存下来"就行。0.6.0 起可用。
+
+Claude Code：
+
+```bash
+claude mcp add alcedo -- npx -y alcedo-cli mcp
+```
+
+Codex：
+
+```bash
+codex mcp add alcedo -- npx -y alcedo-cli mcp
+```
+
+Cursor、Claude Desktop 等用 JSON 配置的客户端：
+
+```json
+{
+  "mcpServers": {
+    "alcedo": {
+      "command": "npx",
+      "args": ["-y", "alcedo-cli", "mcp", "--dir", "/Users/me/Downloads"]
+    }
+  }
+}
+```
+
+| 工具 | 作用 |
+| --- | --- |
+| `parse_share_link` | 看标题、作者、封面、图片和实况数量、可选清晰度，不下载 |
+| `download_media` | 存到本地并返回文件路径，可选清晰度或只要音频 |
+| `list_platforms` | 列出支持的平台和域名 |
+
+- 文件只会存到 `--dir` 指定的目录里面，默认是客户端启动服务器时的工作目录。
+- 解析结果默认不含媒体直链，免得签名地址占满上下文；需要时让 Agent 传 `include_urls`。
+- 同时支持 MCP `2026-07-28` 和使用 `initialize` 握手的旧版本。
+- [环境变量](#配置)写在客户端的 `env` 里，和命令行通用。
+
+不想配 MCP，可以只装 [skill](skills/alcedo/SKILL.md)，Agent 会直接调用命令行：
+
+```bash
+npx skills add hiyufan/alcedo
+```
 
 ### 常驻服务
 
